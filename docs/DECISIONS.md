@@ -26,7 +26,7 @@ Made after reviewing the design against `petcare-backend` and `petcare-frontend`
 - **Non-payment.** No read-only mode. At day 30 SMS and WhatsApp stop and new seats and clinics are blocked. Clinical records keep working. Suspension is a manual decision after a call to the owner, with read access and export kept. This replaces "read-only at day 30, suspended at day 45" below.
 - **Backend.** Fleet uses the existing backend: the same repository, database and deployment, with its own GraphQL API and its own sign-in (a second user pool, MFA required). No Fleet fields are added to the clinic API. Each function's registry entry says which API it belongs to, and Fleet roles get their own role guard.
 - **Deferred screens.** Data import, Health and SLOs, Incidents, Messages, Support, Adoption and Cost per org are hidden from the menu and left in the repository.
-- **Pricing.** One flat price, per clinic or per seat, with no module gating. The unit and the amount are still to set. Plans, modules, add-ons and grants are future scope; this replaces the module assumptions below for now.
+- **Pricing.** One flat price per clinic per month, with unlimited staff and no module gating. The amount is still to set. Plans, modules, add-ons and grants are future scope; this replaces the module assumptions below for now.
 - **Billing.** By hand until volume hurts: invoices are raised in the accounting tool and payment status is recorded in Fleet. A subscription-billing product (for example Razorpay with Zoho Books or Zoho Billing) is future scope. GST treatment goes to the accountant.
 
 ## Tenancy and database
