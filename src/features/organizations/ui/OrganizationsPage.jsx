@@ -142,7 +142,7 @@ export default function OrganizationsPage() {
       active="orgs"
       wired
       title="Organizations"
-      caption={page ? `${page.total} organizations · one Postgres schema each` : "One Postgres schema each"}
+      caption={page ? `${page.total} ${page.total === 1 ? "organization" : "organizations"} · one Postgres schema each` : "One Postgres schema each"}
       actions={<React.Fragment>
         {live
           ? <button style={btnLine} onClick={remote.reload}><FI name="refresh" size={13} color={C.inkSoft}/>Refresh</button>

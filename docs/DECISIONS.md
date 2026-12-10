@@ -52,6 +52,7 @@ Six screens now read the Fleet admin API: Organizations, Organization (header, o
 - **Non-payment wording.** The subscription state after day 30 is called "Restricted" in the sample screens. The name is an assumption; the behaviour is the decided one.
 - **Check harness.** The api pass of `npm run check` and the unit tests use a small GraphQL checker in `test/support/` in place of a `graphql` dev dependency. It covers what Fleet's queries use and is not a full implementation.
 
+## Tenancy and database
 
 - One schema per organization, in one database, on one production instance (`pg-prod-02`, ap-south-1).
 - Orgs never share tables. `clinic_id` separates clinics inside one org.
