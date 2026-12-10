@@ -11,3 +11,9 @@ export const OP = {
 };
 
 export const hasDraft = dataset => dataset.draft > 0;
+
+// Counts for the KPI strip, from what the page holds. Nothing is estimated.
+export function referenceTotals(page) {
+  const sum = key => page.datasets.reduce((a, d) => a + (d[key] || 0), 0);
+  return {datasets: page.datasets.length, rows: sum("rows"), clinicAdded: sum("clinicAdded"), pending: page.pendingCount};
+}
