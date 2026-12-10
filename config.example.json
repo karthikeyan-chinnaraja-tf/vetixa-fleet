@@ -1,0 +1,15 @@
+{
+  "stage": "qa",
+  "apiUrl": "https://<fleet admin api host>/graphql",
+  "auth": {
+    "mode": "cognito",
+    "domain": "https://<prefix>.auth.<region>.amazoncognito.com",
+    "clientId": "<app client id>",
+    "redirectUri": "https://<fleet host>/"
+  },
+  "environments": [
+    {"stage": "dev", "label": "Dev", "url": "https://<dev fleet host>/"},
+    {"stage": "qa", "label": "Stage", "url": "https://<stage fleet host>/"},
+    {"stage": "prod", "label": "Production", "url": "https://<production fleet host>/"}
+  ]
+}
