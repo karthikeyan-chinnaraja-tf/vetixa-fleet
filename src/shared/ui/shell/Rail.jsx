@@ -13,7 +13,7 @@ import {FONT_SANS, FONT_MONO, alpha} from "../designSystem.jsx";
 import {C} from "../opsBits.jsx";
 import {FI} from "../fleetBits.jsx";
 import {MENU_STRIP, MENU_PANEL} from "../menu.js";
-import {MODULES, sectionOf, sectionAlert, urgentElsewhere} from "./navigation.js";
+import {menuFor, sectionOf, sectionAlert, urgentElsewhere} from "./navigation.js";
 
 // Top bar (42) plus environment strip (28). The menu sticks just under them.
 const STICK_TOP = 70;
@@ -38,18 +38,20 @@ function Badge({it}) {
 function Item({it, active, T}) {
   const isActive = it.id === active;
   return (
-    <a href={it.href} aria-current={isActive ? "page" : undefined} style={{
+    <a href={it.href || undefined} aria-current={isActive ? "page" : undefined} style={{
       display: "flex", alignItems: "center", gap: 8, textDecoration: "none", position: "relative",
       padding: it.sub ? "5px 8px 5px 20px" : "6px 8px 6px 10px", borderRadius: 8,
       background: isActive ? alpha(C.terra, "24") : "transparent",
     }}>
       {it.sub && <span aria-hidden="true" style={{position: "absolute", left: 11, top: 0, height: "50%", width: 6, borderLeft: `1px solid ${C.line}`, borderBottom: `1px solid ${C.line}`, borderBottomLeftRadius: 4}}/>}
-      <span style={{
-        flex: 1, minWidth: 0, fontSize: it.sub ? 12 : 12.5, fontWeight: isActive ? 600 : 500,
-        color: isActive ? T.railActiveFg : T.railFg,
-        overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-      }}>{it.label}</span>
-      {it.tag && <span style={{fontFamily: FONT_MONO, fontSize: 8.5, fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase", padding: "1px 5px", borderRadius: 4, border: `1px solid ${T.railLine}`, color: T.railSection}}>{it.tag}</span>}
+      <span style={{flex: 1, minWidth: 0, display: "flex", flexDirection: "column"}}>
+        <span style={{
+          fontSize: it.sub ? 12 : 12.5, fontWeight: isActive ? 600 : 500,
+          color: isActive ? T.railActiveFg : T.railFg,
+          overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+        }}>{it.label}</span>
+        {it.tag && <span style={{fontSize: 10, lineHeight: 1.3, color: T.railSection}}>{it.tag}</span>}
+      </span>
       <Badge it={it}/>
     </a>
   );
@@ -87,8 +89,8 @@ function StripButton({group, shown, here, onClick, T, ground}) {
 }
 
 // The pages of one section, then red pages from everywhere else.
-function Panel({group, here, active, T, onBack}) {
-  const elsewhere = urgentElsewhere(group);
+function Panel({groups, group, here, active, T, onBack}) {
+  const elsewhere = urgentElsewhere(groups, group);
   return (
     <React.Fragment>
       <div style={{padding: "10px 9px 8px 11px", borderBottom: `1px solid ${C.lineSoft}`}}>
@@ -121,11 +123,13 @@ function Panel({group, here, active, T, onBack}) {
   );
 }
 
-function Rail({active, T, menu, viewport = "wide"}) {
-  const here = sectionOf(active);
+function Rail({active, T, menu, viewport = "wide", mode = "sample"}) {
+  const groups = React.useMemo(() => menuFor(mode, active), [mode, active]);
+  const here = sectionOf(groups, active);
   const collapsed = viewport === "wide" ? menu.collapsed : true;
   // Each page mounts its own shell, so both of these reset to the current section on arrival.
-  const [shown, setShown] = React.useState(here);
+  const [shownName, setShown] = React.useState(here.section);
+  const shown = groups.find(g => g.section === shownName) || here;
   const [overlay, setOverlay] = React.useState(false); // collapsed only: the panel floating over the page
 
   React.useEffect(() => {
@@ -139,11 +143,11 @@ function Rail({active, T, menu, viewport = "wide"}) {
 
   const pick = group => {
     if (collapsed) setOverlay(!(overlay && group === shown));
-    setShown(group);
+    setShown(group.section);
   };
   // With the panel hidden nothing is being looked at, so the pill sits on the section you are in.
   const isShown = g => (collapsed && !overlay ? g === here : g === shown);
-  const panel = <Panel group={shown} here={here} active={active} T={T} onBack={() => setShown(here)}/>;
+  const panel = <Panel groups={groups} group={shown} here={here} active={active} T={T} onBack={() => setShown(here.section)}/>;
   const panelBox = {display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, background: T.railBg};
 
   // ---- Narrow: a bar along the bottom, pages in a sheet above it ----
@@ -159,10 +163,10 @@ function Rail({active, T, menu, viewport = "wide"}) {
         )}
         <nav aria-label="Fleet" style={{
           position: "fixed", left: 0, right: 0, bottom: 0, height: BAR_HEIGHT, zIndex: 40, boxSizing: "border-box",
-          display: "grid", gridTemplateColumns: `repeat(${MODULES.length}, minmax(0, 1fr))`, alignItems: "center",
+          display: "grid", gridTemplateColumns: `repeat(${groups.length}, minmax(0, 1fr))`, alignItems: "center",
           background: C.cardAlt, borderTop: `1px solid ${T.railLine}`, padding: "4px 4px 2px",
         }}>
-          {MODULES.map(g => <StripButton key={g.section} group={g} here={g === here} shown={isShown(g)} onClick={() => pick(g)} T={T} ground={C.cardAlt}/>)}
+          {groups.map(g => <StripButton key={g.section} group={g} here={g === here} shown={isShown(g)} onClick={() => pick(g)} T={T} ground={C.cardAlt}/>)}
         </nav>
       </React.Fragment>
     );
@@ -178,7 +182,7 @@ function Rail({active, T, menu, viewport = "wide"}) {
         borderRight: `1px solid ${T.railLine}`,
       }}>
       <div style={{background: C.cardAlt, borderRight: collapsed ? "none" : `1px solid ${T.railLine}`, padding: "8px 0", display: "flex", flexDirection: "column", gap: 3, minHeight: 0}}>
-        {MODULES.map(g => <StripButton key={g.section} group={g} here={g === here} shown={isShown(g)} onClick={() => pick(g)} T={T} ground={C.cardAlt}/>)}
+        {groups.map(g => <StripButton key={g.section} group={g} here={g === here} shown={isShown(g)} onClick={() => pick(g)} T={T} ground={C.cardAlt}/>)}
         {viewport === "wide" && (
           <button onClick={() => { setOverlay(false); menu.toggle(); }} aria-pressed={menu.collapsed}
             aria-label={menu.collapsed ? "Open the menu" : "Collapse the menu"} title={`${menu.collapsed ? "Open" : "Collapse"} the menu · Ctrl B`} style={{
