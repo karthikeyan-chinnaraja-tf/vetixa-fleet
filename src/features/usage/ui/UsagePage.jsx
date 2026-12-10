@@ -1,7 +1,7 @@
 // UsagePage.jsx — Usage & quotas across the fleet. Billing is not built; this page only measures and limits.
 import React from "react";
 import {alpha} from "../../../shared/ui/index.js";
-import {C, FONT_SANS, FONT_MONO, TONE, useT, FI, Pill, Code, Card, CardHead, ColHead, Bar, Spark, Dot, OrgMark, Mono, btnLine, btnTerra, btnInk, FleetShell, navigate, KpiStrip, FilterChips, SearchBox, RuleList, KvRows, NoteBox, CardFoot, Avatar, Toggle, Meter, CellMeter, Banner, Field, Eyebrow, btnSm, btnXs, btnSmDanger, RED} from "../../../shared/ui/index.js";
+import {C, FONT_SANS, FONT_MONO, TONE, useT, FI, Pill, Code, Card, CardHead, ColHead, Bar, Spark, Dot, OrgMark, Mono, btnLine, btnTerra, btnInk, FleetShell, navigate, KpiStrip, FilterChips, SearchBox, RuleList, KvRows, NoteBox, CardFoot, Avatar, Toggle, Meter, CellMeter, Banner, Field, Eyebrow, btnSm, btnXs, btnSmDanger, RED, PricingNote} from "../../../shared/ui/index.js";
 import {useUsage} from "../application/useUsage.js";
 import {METERS} from "../domain/usage.rules.js";
 
@@ -22,6 +22,7 @@ export default function UsagePage() {
         <button style={btnInk}><FI name="refresh" size={13} color={C.card}/>Refresh</button>
       </React.Fragment>}
     >
+      <PricingNote>The limits here are measured against the earlier plan design and are sample values. Quotas stay soft limits: clinical work is never blocked.</PricingNote>
       <KpiStrip items={kpis}/>
       <div className="fl-cols">
         <div className="fl-main">

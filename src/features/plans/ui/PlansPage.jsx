@@ -1,6 +1,6 @@
 // PlansPage.jsx — Plans & modules: what each plan includes, what can be bought as an add-on, and the limits.
 import React from "react";
-import {C, FONT_SANS, FONT_MONO, TONE, useT, FI, Pill, Code, Card, CardHead, ColHead, Bar, Spark, Dot, OrgMark, Mono, btnLine, btnTerra, btnInk, FleetShell, navigate, KpiStrip, FilterChips, SearchBox, RuleList, KvRows, NoteBox, CardFoot, Avatar, Toggle, Meter, CellMeter, Banner, Field, Eyebrow, Rows, OrgCell, Two, Txt, StepList, CodeBlock, SampleNote, Choice, btnSm, btnXs, btnSmDanger, RED} from "../../../shared/ui/index.js";
+import {C, FONT_SANS, FONT_MONO, TONE, useT, FI, Pill, Code, Card, CardHead, ColHead, Bar, Spark, Dot, OrgMark, Mono, btnLine, btnTerra, btnInk, FleetShell, navigate, KpiStrip, FilterChips, SearchBox, RuleList, KvRows, NoteBox, CardFoot, Avatar, Toggle, Meter, CellMeter, Banner, Field, Eyebrow, Rows, OrgCell, Two, Txt, StepList, CodeBlock, SampleNote, Choice, btnSm, btnXs, btnSmDanger, RED, PricingNote} from "../../../shared/ui/index.js";
 import {usePlans} from "../application/usePlans.js";
 import {cellFor, LIMIT_ROWS} from "../domain/plans.rules.js";
 import {inr} from "../../../shared/domain/subscription.js";
@@ -26,13 +26,14 @@ export default function PlansPage() {
     <FleetShell
       active="plans"
       title="Plans & modules"
-      caption="What each plan includes, what can be bought on top, and the limits · sample prices"
+      caption="A design for later: what a plan could include and what could be bought on top · sample prices"
       updated="Last changed 3 weeks ago by a.menon"
       actions={<React.Fragment>
         <a href="#subscriptions" style={{...btnLine, textDecoration: "none"}}>Subscriptions</a>
         <button style={btnLine}><FI name="edit" size={13} color={C.inkSoft}/>Edit catalog</button>
       </React.Fragment>}
     >
+      <PricingNote>Plans, modules, add-ons and grants on this page are a design for later and are not being built now. Every price and limit here is a sample value.</PricingNote>
       <div className="fl-cols">
         <div className="fl-main">
           <Card>

@@ -45,7 +45,7 @@ export function validate(setting, draft) {
 export function crossChecks(values) {
   const v = key => num(values[key]);
   return [
-    {label: "Read-only comes before suspension", ok: v("billing.readOnlyDay") < v("billing.suspendDay")},
+    {label: "Restrictions start after the last reminder", ok: v("billing.restrictDay") > 15},
     {label: "Quota steps rise: warn, notify, stop", ok: v("usage.warnPct") < v("usage.notifyPct") && v("usage.notifyPct") < v("usage.stopPct")},
     {label: "Schema dumps are kept longer than the restore drill interval", ok: v("backup.dumpRetention") > v("backup.drillEvery")},
     {label: "Lock timeout is shorter than the statement timeout", ok: v("migr.lockTimeout") < v("migr.stmtTimeout")},

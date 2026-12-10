@@ -38,8 +38,7 @@ const GROUPS = [
   {id: "billing", title: "Subscriptions and billing", icon: "calendar", usedBy: "Subscriptions", href: "#subscriptions", items: [
     s("billing.trialDays", "Trial length", "30", "30", {unit: "days", min: 0, max: 90, scope: "org"}),
     s("billing.reminderDays", "Reminders after the due date, on day", "0 · 3 · 7 · 15", "0 · 3 · 7 · 15"),
-    s("billing.readOnlyDay", "Org becomes read-only on day", "30", "30", {unit: "days late", min: 1, max: 120, scope: "org"}),
-    s("billing.suspendDay", "Org may be suspended from day", "45", "45", {unit: "days late", min: 1, max: 180, scope: "org", hint: "After a call. Never automatic."}),
+    s("billing.restrictDay", "Stop SMS and WhatsApp, and block new seats and clinics, on day", "30", "30", {unit: "days late", min: 16, max: 120, scope: "org", hint: "Clinical records keep working. Suspension is a manual decision, not a setting."}),
     s("billing.invoiceDay", "Invoices are raised on", "1st of the month", "1st of the month"),
     s("billing.gst", "GST on the subscription", "18", "18", {unit: "%", min: 0, max: 28, hint: "Confirm the rate and SAC code with your accountant."}),
     s("billing.invoiceFormat", "Invoice number format", "VTX/{FY}/{seq}", "VTX/{FY}/{seq}"),
