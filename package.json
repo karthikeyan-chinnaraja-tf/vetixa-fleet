@@ -1,0 +1,20 @@
+{
+  "name": "vetixa-fleet",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Vetixa Fleet — internal control plane (design prototype, mock data).",
+  "scripts": {
+    "build": "node build.js",
+    "check": "node build.js --smoke --crawl",
+    "single": "node build.js --single"
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.2",
+    "jsdom": "25.0.1"
+  }
+}

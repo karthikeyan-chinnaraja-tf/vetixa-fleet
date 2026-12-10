@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Vetixa - Fleet</title>
+<meta name="claude:search" content="Vetixa Fleet is a design prototype of an internal operations console for a multi-tenant veterinary clinic product. It shows sample screens for fleet overview, organizations, provisioning, device sync, migrations, backups, feature flags, usage, incidents and audit. It looks like a compact admin dashboard with a left module rail and cream, light and dark themes. Also called a control plane or tenant admin console.">
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500;600;700&family=Newsreader:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet"/>
+<script>
+/* Set the theme before first paint so the page never flashes the wrong colours. */
+(function(){var t="cream";try{t=localStorage.getItem("fleet.theme")||t}catch(e){}
+if(["cream","light","dark"].indexOf(t)<0)t="cream";document.documentElement.setAttribute("data-theme",t)})();
+</script>
+<style>
+/* ---- Themes. Every colour in the app reads one of these variables (see src/shared/ui/designSystem.jsx). ---- */
+:root,[data-theme="cream"]{color-scheme:light;
+--c-bg:#ede2d3;--c-bg-deep:#e2d6c2;--c-card:#faf6f1;--c-card-alt:#f3ece3;
+--c-ink:#2a2622;--c-ink-soft:#4a423a;--c-muted:#625a51;--c-muted-soft:#666059;
+--c-line:#e0d3c5;--c-line-soft:#ebe0d2;
+--c-sage:#7d9579;--c-sage-dark:#4b5c49;--c-terra:#ad6346;--c-terra-soft:#d8a890;--c-terra-ink:#854c36;--c-rust:#874126;
+--c-red:#c04949;--c-red-ink:#9c2c2c;--c-on-accent:#ffffff;
+--c-code-bg:#2a2622;--c-code-fg:#d9cdbf;--c-code-dim:#8d8074;--c-code-ok:#a8baa3;--c-code-warn:#d8a890;
+--c-shadow:0 1px 0 rgba(255,255,255,.6) inset,0 1px 2px rgba(42,38,34,.05);
+--c-top-bg:#faf6f1;--c-top-fg:#2a2622;--c-top-sub:#625a51;--c-top-line:#e0d3c5;--c-top-well:#f3ece3}
+[data-theme="light"]{color-scheme:light;
+--c-bg:#f3f4f6;--c-bg-deep:#e5e7eb;--c-card:#ffffff;--c-card-alt:#f6f7f9;
+--c-ink:#16181d;--c-ink-soft:#3b4049;--c-muted:#5d636f;--c-muted-soft:#60656d;
+--c-line:#e2e5ea;--c-line-soft:#eceef2;
+--c-sage:#4f8a5b;--c-sage-dark:#32663e;--c-terra:#b5552f;--c-terra-soft:#d99a7d;--c-terra-ink:#9f4b29;--c-rust:#8c3d1f;
+--c-red:#c93a3a;--c-red-ink:#a32020;--c-on-accent:#ffffff;
+--c-code-bg:#16181d;--c-code-fg:#d6dae1;--c-code-dim:#808996;--c-code-ok:#8fcf9d;--c-code-warn:#e8ab8d;
+--c-shadow:0 1px 2px rgba(16,24,40,.06);
+--c-top-bg:#ffffff;--c-top-fg:#16181d;--c-top-sub:#5d636f;--c-top-line:#e2e5ea;--c-top-well:#f3f4f6}
+[data-theme="dark"]{color-scheme:dark;
+--c-bg:#05080f;--c-bg-deep:#1a2740;--c-card:#0b111c;--c-card-alt:#101827;
+--c-ink:#dbe4f0;--c-ink-soft:#b4c1d3;--c-muted:#8794a8;--c-muted-soft:#8894a6;
+--c-line:#1c2739;--c-line-soft:#151e2d;
+--c-sage:#74b8a6;--c-sage-dark:#9dd3c3;--c-terra:#e39a80;--c-terra-soft:#8a5c50;--c-terra-ink:#e39a80;--c-rust:#ecb4a0;
+--c-red:#e8747f;--c-red-ink:#f3a5ac;--c-on-accent:#0a1018;
+--c-code-bg:#03050a;--c-code-fg:#dbe4f0;--c-code-dim:#8794a8;--c-code-ok:#9dd3c3;--c-code-warn:#ecb4a0;
+--c-shadow:0 1px 2px rgba(0,0,0,.4);
+--c-top-bg:#0b111c;--c-top-fg:#dbe4f0;--c-top-sub:#8794a8;--c-top-line:#1c2739;--c-top-well:#101827}
+*{box-sizing:border-box}html,body{margin:0;padding:0;background:var(--c-bg);color:var(--c-ink)}#root{min-height:100vh}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+a{color:var(--c-terra-ink);text-decoration:none}a:hover{color:var(--c-rust)}
+button{font-family:inherit;white-space:nowrap}::selection{background:color-mix(in srgb,var(--c-terra-soft) 40%,transparent)}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--c-terra);outline-offset:2px}
+input,select,textarea{color:inherit}
+.fl-cols{display:grid;grid-template-columns:minmax(0,1fr) 276px;gap:12px;align-items:start}
+.fl-rail{display:flex;flex-direction:column;gap:12px;min-width:0}
+.fl-main{display:flex;flex-direction:column;gap:12px;min-width:0}
+@media(max-width:1200px){.fl-cols{grid-template-columns:minmax(0,1fr)}.fl-rail{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));align-items:start}}
+.fl-nw{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:1320px){.fl-wide,.fl-from-xwide{display:none!important}}
+@media(max-width:1099px){.fl-from-wide{display:none!important}}
+@media(max-width:699px){.fl-from-mid{display:none!important}}
+.fl-railscroll{scrollbar-width:thin;scrollbar-color:var(--c-line) transparent}
+/* A table row is a grid. When its columns need more room than the card has, the row grows to fit them and the card scrolls. */
+.fl-card [style*="grid-template-columns"]{min-width:min-content}
+/* On a narrow screen a table keeps a readable width and its card scrolls sideways, instead of squeezing every column. */
+@media(max-width:699px){.fl-card:has(.fl-colhead) [style*="grid-template-columns"]{width:max(100%,600px)}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="assets/fleet.js"></script>
+</body>
+</html>
