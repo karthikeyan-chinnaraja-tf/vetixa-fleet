@@ -15,7 +15,7 @@ Still to be decided by the team, none of which changes the screens' structure:
 
 ## Decisions after the baseline (10 Dec 2026)
 
-Made after reviewing the design against `petcare-backend` and `petcare-frontend`. Where a line here differs from a section below, this one wins. The prototype screens still show the earlier assumptions until they are brought in line.
+Made after reviewing the design against `petcare-backend` and `petcare-frontend`. Where a line here differs from a section below, this one wins. The sample screens were brought in line in phase 1: the non-payment steps, the three roles, a pricing note on the plan and billing pages, and the deferred screens hidden from the menu.
 
 - **What an organization is.** A Fleet organization is the backend's `organization` row, one per schema. Clinic groups stay as brands inside an organization and show as a grouping on the clinics tab.
 - **Tenancy.** One schema per organization is confirmed. It is to be written into the backend's `docs/contracts/tenancy.md`, which today describes one schema. Comfortable in the hundreds of organizations; revisit in the thousands.
@@ -31,7 +31,27 @@ Made after reviewing the design against `petcare-backend` and `petcare-frontend`
 - **Pricing.** One flat price per clinic per month, with unlimited staff and no module gating. The amount is still to set. Plans, modules, add-ons and grants are future scope; this replaces the module assumptions below for now.
 - **Billing.** By hand until volume hurts: invoices are raised in the accounting tool and payment status is recorded in Fleet. A subscription-billing product (for example Razorpay with Zoho Books or Zoho Billing) is future scope. GST treatment goes to the accountant.
 
-## Tenancy and database
+## Phase 1: the first screens on the admin API (10 Dec 2026)
+
+Six screens now read the Fleet admin API: Organizations, Organization (header, overview, clinics, audit), Audit and access, Reference data, App releases and Console settings. `README.md` says what each shows. The points below were decided while building and are assumptions until the team confirms them.
+
+- **Bundler and router.** esbuild and the hash router stay; Vite and react-router are not adopted. Reasons are in `README.md`.
+- **Two modes, chosen by `config.json`.** Readable and valid means api mode. Not readable means sample mode. Readable and wrong stops with an error screen and does not fall back to sample data. Assumption: a broken deployment should never look like a working one.
+- **No silent sample data.** In api mode an unreachable or failing API shows an error with a retry. Sample data is never shown in its place.
+- **Local sign-in is refused on `prod`.** Assumption: a production `config.json` that asks for the header sign-in is a mistake.
+- **The stage marker follows the API.** Once the person is known the marker shows the stage the API reports (`me.stage`), and the strip says so if `config.json` names another deployed stage. The local API reports `local`, which is shown as "Local" with no warning.
+- **No refresh token.** Only the access token is kept, in `sessionStorage`. When it expires the person signs in again. Assumption: acceptable for an internal console; revisit if sessions feel short.
+- **Cognito sign-in is unverified.** Written and unit-tested, never run against a real user pool.
+- **Organization address.** `#org-<code>`, the organization's `code` in lower case with only letters and digits, found again from the `organizations` list. If a code has no such characters the id without hyphens is used. Assumption: codes stay unique after that reduction.
+- **Api mode opens on Organizations.** Fleet overview is still sample data, so it is not the first thing a signed-in person sees.
+- **Organization tabs with no API** (devices and sync, subscription, configuration, flags, usage) show an "Arrives in a later phase" card in api mode, not sample data, so nothing sample sits under a real organization's name.
+- **Organization avatar colour** is picked from the code, since the API has none. The same organization gets the same colour everywhere.
+- **Reference data is per organization.** The API counts rows in one organization's schema, so the page has an organization picker and defaults to the first.
+- **Preferences are stored, not yet applied.** Console settings saves them to the person's Fleet account. Theme and side menu stay in the browser. Keys Fleet does not know are sent back unchanged.
+- **Menu in api mode.** Sample counts and badges are hidden, and pages that are not wired are labelled "Sample data".
+- **Non-payment wording.** The subscription state after day 30 is called "Restricted" in the sample screens. The name is an assumption; the behaviour is the decided one.
+- **Check harness.** The api pass of `npm run check` and the unit tests use a small GraphQL checker in `test/support/` in place of a `graphql` dev dependency. It covers what Fleet's queries use and is not a full implementation.
+
 
 - One schema per organization, in one database, on one production instance (`pg-prod-02`, ap-south-1).
 - Orgs never share tables. `clinic_id` separates clinics inside one org.

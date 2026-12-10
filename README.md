@@ -1,59 +1,155 @@
 # Vetixa - Fleet
 
-Design prototype of Fleet, the internal console for setting up, maintaining and monitoring Vetixa organizations. Every screen shows sample data.
+Fleet is the internal console for setting up, maintaining and monitoring Vetixa organizations. It started as a design prototype in which every screen showed sample data. Phase 1 connects six screens to the Fleet admin API; the rest still show sample data and say so.
+
+## Run it
+
+```
+npm install
+npm run build          # writes assets/fleet.js
+npm run dev            # optional: rebuilds on change and serves this folder on http://localhost:5180
+```
+
+Any static server works too, for example `python3 -m http.server 8080` in this folder. Routes are `#name` hashes, so no rewrite rules are needed.
+
+To use real data, start the local admin API in `petcare-backend` first. At the time of writing that is `npm run local:fleet-setup` once (creates the local Fleet people) and then `npm run local:fleet`, which listens on `http://localhost:4001/graphql`. The committed `config.json` points there.
+
+## Two modes
+
+Fleet decides its mode once, at start, from `config.json` next to `index.html`.
+
+| What happens | Mode | What you see |
+|---|---|---|
+| `config.json` is read and valid | api | Six screens read the admin API. The top bar shows the stage. |
+| `config.json` cannot be read: opened from disk (`file://`), the single-file build, the published design copy, a 404 | sample | Everything behaves as the design prototype. The top bar shows "Sample data". No network calls for data. |
+| `config.json` is read and is wrong | neither | A "Fleet is not set up correctly" screen with the reason. Fleet does not fall back to sample data, so a broken deployment cannot be mistaken for a working one. |
+
+In api mode, if the admin API cannot be reached Fleet says so and offers a retry. It never swaps in sample data.
+
+### config.json
+
+```json
+{
+  "stage": "dev",
+  "apiUrl": "http://localhost:4001/graphql",
+  "auth": {"mode": "local", "localSub": "local-fleet-engineer-sub"},
+  "environments": [
+    {"stage": "dev", "label": "Dev", "url": ""},
+    {"stage": "qa", "label": "Stage", "url": ""},
+    {"stage": "prod", "label": "Production", "url": ""}
+  ]
+}
+```
+
+- `stage`: `dev`, `qa` (shown as "Stage") or `prod` (shown as "Production"). One Fleet deployment per backend stage, same build, one `config.json` each.
+- `apiUrl`: the admin API's GraphQL address.
+- `auth`: `{"mode": "local", "localSub": "…"}` for the local API, or `{"mode": "cognito", "domain", "clientId", "redirectUri"}` for a deployed stage. `config.example.json` shows the second shape. Local sign-in is refused when `stage` is `prod`.
+- `environments`: the other deployments, for the "Go to" links in the strip under the top bar. An entry with an empty `url` is not shown, and the current stage is never linked.
+
+The marker in the top bar follows the stage the admin API reports for itself once the person is known (the local API reports `local`). If `config.json` names a different deployed stage, the strip shows a "Check" note. On production the top bar gets a red edge and the strip turns red.
+
+### Sign-in
+
+`src/shared/auth/`. Two modes, chosen by `config.json`:
+
+- **local**: no screen. Every request carries `x-local-fleet-sub: <localSub>`, which the local admin API trusts.
+- **cognito**: the Cognito Hosted UI, authorization code with PKCE (S256). The access token is kept in `sessionStorage` (so it ends with the tab) and sent as `Authorization: <access token>`. The `state` is checked on return. Sign-out clears the token and goes to the Hosted UI logout address. An expired or rejected token sends the person back to the sign-in screen. The refresh token is not kept. MFA belongs to the user pool's hosted pages, so Fleet has no MFA screen.
+
+**The cognito mode has not been run against a real user pool yet.** Its pure parts (PKCE challenge, the addresses, the state check, token expiry, reading the callback) and the flow with a stand-in browser are unit-tested, and that is all. Expect to check at least: the app client's allowed callback and sign-out URLs, that the admin API accepts the access token as sent, and the scopes.
+
+After sign-in Fleet asks the API for `me`. `UNAUTHENTICATED` or `FORBIDDEN` shows "You do not have access to Fleet" with a sign-out button.
+
+## What is real and what is sample
+
+In api mode:
+
+| Screen | From the admin API | Still sample, or not available |
+|---|---|---|
+| Organizations (`#organizations`) | One row per organization: name, schema, state, clinic groups, clinics (active and total), staff, clients, patients, created, last activity. KPI counts are sums of those. | No plan, uptime, latency, backlog, storage or version columns: the API does not measure them yet. The bulk actions exist only in sample mode. |
+| Organization (`#org-<code>`) | Header; Overview (the same counts, clinics by status); Clinics tab (groups as a grouping; status, city, time zone, members, pending invites); Audit tab (the organization's audit log, 25 at a time with "Load more"). | Devices and sync, Subscription, Configuration, Flags and Usage show an "Arrives in a later phase" card instead of data. |
+| Audit and access (`#audit`) | Clinic audit log and data-access log for a chosen organization, with the filters the API has (clinic, action, table, result, date range) and paging; Fleet activity; the Fleet team. | Support sessions, the access rules and the start form are sample and marked. |
+| Reference data (`#reference-data`) | Per organization: datasets with row counts, clinic-added counts and last change; pending catalog requests. | Drafts, versions, import and publish are marked "Not available yet". No version is invented. |
+| App releases (`#app-releases`) | Per platform and channel: latest version, released, minimum supported version, rollout, mandatory, build details, revoked versions. When the feed is unavailable the page shows the API's reason. | Devices per version arrives with device heartbeats (phase 2). Publishing is not available. |
+| Console settings (`#console-settings`) | The signed-in person, their saved preferences (saved through `savePreferences`, with saving, saved and error states), the team, the environment. | The defaults for a new organization, Security and Integrations cards are sample and marked. The stored preferences are not acted on yet: theme and side menu stay in the browser. |
+
+Every other page is sample data in both modes. In api mode each of them carries a "Sample data" note under its title and is labelled in the side menu, and the menu's sample counts are hidden.
+
+Seven screens are deferred and hidden from the menu: Data import, Health and SLOs, Incidents, Messages, Support, Adoption and Cost per org. Their routes still open, with a "Deferred screen" note.
+
+Pricing is decided as one flat price per clinic per month with unlimited staff; the amount is not. The plan, module, add-on and grant screens are a design for later and say so at the top.
 
 ## Layout
 
 ```
 index.html              page shell; loads assets/fleet.js
-assets/fleet.js         built bundle (npm run build)
+config.json             which admin API this copy talks to, and how people sign in (local values)
+config.example.json     the same file for a deployed stage
+assets/fleet.js         built bundle (npm run build). Committed because index.html loads it.
+build.js                esbuild bundle, the checks, the single-file build, the dev server
 src/
-  app/                  composition root: main.jsx mounts, App.jsx maps route names to pages
+  app/                  composition root: main.jsx starts the session and mounts; Root.jsx is the screen
+                        before the app (sign-in, no access, unreachable); App.jsx maps route names to pages
   shared/
     ui/                 design system (shared with the Clinics app), page patterns, shell, router
-    domain/             rules used by more than one feature (plans, quotas)
-    infrastructure/     mockAdminApi.js — sample payloads shaped like the admin API
+    domain/             rules used by more than one feature (roles, time, organization routes, quotas)
+    application/        session.js (who is signed in, against what) and useRemote.js (async loading)
+    auth/               sign-in: PKCE, Cognito Hosted UI addresses, token storage
+    infrastructure/     adminApi.js (the one API client), config.js, queries more than one feature uses,
+                        mockAdminApi.js (sample payloads for the pages that are not wired)
   features/<name>/
     domain/             rules and state maps. Plain functions. No React, no data access.
     application/        use<Name>() — the page's use case. Joins repository data with domain rules.
-    infrastructure/     <name>.repository.js — the only place data comes from. Mock today.
+    infrastructure/     <name>.repository.js — the only place data comes from: the admin API in api mode,
+                        <name>.sample.js in sample mode
     ui/                 the page and its parts. Reads only from the application hook.
+scripts/                smoke.jsx and crawl.jsx, run by npm run check
+test/                   unit tests (npm test), SDL-shaped fixtures and a small GraphQL checker
 ```
 
 Dependencies point inward: `ui → application → domain`, and `application → infrastructure`. A feature never imports another feature; shared code goes in `shared/`.
+
+### How a wired screen gets its data
+
+1. `infrastructure/<name>.repository.js` has an async `load()`. In api mode it calls `adminApi.query(document, variables)` and maps the answer into the page's model. In sample mode it returns the payload from `<name>.sample.js`. The model says which it is (`source: "api"` or `"sample"`).
+2. `application/use<Name>.js` wraps it in `useRemote(loader, deps)`, which returns `{status: "loading" | "error" | "ready", data, error, reload}`. Cursor-paged lists use `usePaged`.
+3. The page renders through `<Remote>`, which shows the loading card, or the error card with the API's code, request id and a "Try again" button.
+
+`adminApi.js` is plain `fetch`: no GraphQL client library. A failure the API reports arrives as a GraphQL error whose message is JSON (`code`, `message`, `details`, `requestId`); a request that never got an answer is a separate `network` error. `AWSJSON` values are JSON strings in both directions.
+
+To wire another screen: add the query to its repository, move its mock into `<name>.sample.js`, mark its menu entry `wired` in `shell/navigation.js`, pass `wired` to `<FleetShell>`, add SDL-shaped fixtures and a mapping test, and add the route to the api pass in `scripts/crawl.jsx`.
 
 ## Features and routes
 
 | Route | Feature |
 |---|---|
 | `#overview` | overview |
-| `#organizations` | organizations |
-| `#org-harborview`, `-clinics`, `-sync`, `-subscription`, `-config`, `-flags`, `-usage`, `-audit` | org-detail |
+| `#organizations` | organizations (reads the admin API) |
+| `#org-<code>`, and `-clinics`, `-sync`, `-subscription`, `-config`, `-flags`, `-usage`, `-audit` after it | org-detail. `<code>` is the organization's code in lower case with anything but letters and digits removed (`NORTH-GATE` is `#org-northgate`). In sample mode the one organization is `#org-harborview`. |
 | `#provisioning` | provisioning |
-| `#health` | health |
+| `#health` | health (deferred, hidden from the menu) |
 | `#sync` | sync |
-| `#incidents` | incidents |
+| `#incidents` | incidents (deferred, hidden from the menu) |
 | `#releases` | releases |
 | `#backups` | backups |
-| `#reference-data` | reference-data |
+| `#reference-data` | reference-data (reads the admin API) |
 | `#flags` | flags |
 | `#usage` | usage |
 | `#billing` | billing |
 | `#subscriptions` | subscriptions |
 | `#plans` | plans |
-| `#audit` | audit |
-| `#console-settings` | settings |
+| `#audit` | audit (reads the admin API) |
+| `#console-settings` | settings (reads the admin API) |
 | `#configuration` | configuration |
 | `#announcements` | announcements |
 | `#jobs` | jobs |
-| `#app-releases` | app-releases |
-| `#data-import` | data-import |
-| `#messages` | messages |
-| `#aws-cost` | aws-cost |
+| `#app-releases` | app-releases (reads the admin API) |
+| `#data-import` | data-import (deferred, hidden from the menu) |
+| `#messages` | messages (deferred, hidden from the menu) |
+| `#aws-cost` | aws-cost (deferred, hidden from the menu) |
 | `#data-requests` | data-requests |
 | `#security-events` | security-events |
-| `#support-inbox` | support-inbox (sample page) |
-| `#adoption` | adoption (sample page) |
+| `#support-inbox` | support-inbox (deferred, hidden from the menu) |
+| `#adoption` | adoption (deferred, hidden from the menu) |
 
 ## Themes
 
@@ -81,18 +177,23 @@ Two levels: a strip of the six sections, and the selected section's pages in a p
 |---|---|---|
 | 1100px and up | Strip and panel, or strip alone if collapsed | Everything shown |
 | 700 to 1099px | Strip alone; pages open as an overlay | Link to the Clinics app and some environment cells drop out |
-| Under 700px | Sections along the bottom; pages open as a sheet | Brand, search, one theme button, avatar |
+| Under 700px | Sections along the bottom; pages open as a sheet | Brand, search, one theme button, avatar. The stage marker is in the strip. |
 
 The page itself never scrolls sideways. Two-column pages stack under 1200px. A table wider than its card scrolls inside the card; under 700px tables keep a 600px minimum so columns stay readable. The rules for this are in `index.html` (`.fl-card`, `.fl-colhead`) and need no work per page, provided tables are built from `Card` and `ColHead`.
 
-## Moving to the real app
+## Build tooling: what was planned and what was done
 
-1. Create a Vite React project and copy `src/` into it. `main.jsx` is already the entry.
-2. Replace `shared/ui/router.jsx` with react-router; pages only use `<a href="#name">` and `navigate(name)`.
-3. For each feature, rewrite `infrastructure/<name>.repository.js` to call the admin API and make `load()` async. The hook in `application/` is the only caller, so add loading and error state there.
-4. Delete `shared/infrastructure/mockAdminApi.js` when no repository imports it.
+The plan was to move to Vite and react-router. Phase 1 keeps esbuild and the hash router instead:
+
+- Hash routes work on any static host with no rewrite rules, and in the single-file build and the published design copy.
+- `npm run check` is built on `build.js`. Moving the bundler would have meant rebuilding the checks at the same time as wiring the API.
+- Nothing in phase 1 needed what Vite or react-router add. `npm run dev` gives rebuild-on-change from esbuild itself.
+
+There are no new dependencies, runtime or development.
 
 ## What the backend has to provide
+
+Phase 1 exists: a separate admin API with `me`, `team`, `organizations`, `organization`, `auditEvents`, `dataAccessEvents`, `activity`, `referenceData`, `appReleases` and `savePreferences`. The list below is the design's full wish list, written before the pricing and deferral decisions; read it with `docs/DECISIONS.md`.
 
 - Tenant catalog in a shared `platform` schema: orgs, schema name and version, database, plan, status, go-live gates.
 - User directory in `platform`: Cognito identity to org memberships.
@@ -114,6 +215,18 @@ The page itself never scrolls sideways. Two-column pages stack under 1200px. A t
 - A per-person preferences row for Fleet users (landing page, time zone display, rows per page, refresh interval, email summary).
 - A separate admin API. The clinic API must never be able to query across orgs.
 
-## Checks
+## Checks and tests
 
-`npm run check` builds the bundle, renders every route once, then mounts each route in a simulated browser and clicks every button. It catches missing imports and broken branches; it does not check how the pages look.
+`npm run check` builds the bundle, renders every route once on the server, then mounts each route in a simulated browser and clicks every button. It needs no backend. The click-through runs five times:
+
+1. Sample mode, every route.
+2. Api mode, every route, against a stand-in for the admin API that answers from fixtures in `test/fixtures/`. The stand-in validates every request against the SDL copy, so a query the real API would refuse fails here. Wired pages must show fixture data; pages that are not wired must be marked as sample and must make no API call.
+3. Api mode with an empty API: no organizations, nobody on the team, the release feed unavailable.
+4. Api mode with a failing API: first every query answers with an error, then the API cannot be reached. Wired pages must show the error state and keep the shell.
+5. The screens before the app: no `config.json`, no access, unreachable, a wrong `config.json`, signed out, signed in.
+
+The server render of a wired page shows only its loading state, because it cannot wait for data; passes 2 to 4 cover the rest. The check does not look at how pages appear: use a browser for layout, themes and widths.
+
+`npm test` runs the unit tests with `node --test` (run here on Node 22; no test library): the API client, config, sign-in, the session's first screen, the loading state machine, every query document against the SDL, and each wired repository's mapping from an SDL-shaped answer to its page model.
+
+`test/fixtures/fleet.schema.gql` is a copy of the admin API's SDL (`src/graphql/fleet.schema.gql` in `petcare-backend`). Copy it again when the API changes; the tests then show which queries and fixtures no longer fit.
