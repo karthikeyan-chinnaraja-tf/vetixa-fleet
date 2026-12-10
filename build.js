@@ -1,9 +1,11 @@
 // build.js — bundles src/app/main.jsx into assets/fleet.js.
 //   node build.js            build only
-//   node build.js --smoke    also render every route once on the server
-//   node build.js --crawl    also mount every route in a DOM and click every button
+//   node build.js --smoke    also render every route once on the server (sample mode)
+//   node build.js --crawl    also mount every route in a DOM and click every button: in sample mode, then in
+//                            api mode against SDL-shaped fixtures, with an empty API, a failing API and no API
 //   node build.js --single   also write dist/vetixa-fleet.html: the whole app in one file
-import {build} from "esbuild";
+//   node build.js --dev      rebuild on change and serve this folder on http://localhost:5180 (PORT to change)
+import {build, context} from "esbuild";
 import {execFileSync} from "node:child_process";
 import {readFileSync, writeFileSync, mkdirSync} from "node:fs";
 
@@ -11,7 +13,15 @@ const common = {bundle: true, jsx: "automatic", loader: {".js": "jsx"}, logLevel
 const prod = {"process.env.NODE_ENV": '"production"'};
 const dev = {"process.env.NODE_ENV": '"development"'};
 
-await build({...common, define: prod, entryPoints: ["src/app/main.jsx"], outfile: "assets/fleet.js", format: "iife", minify: true, target: "es2019"});
+const app = {...common, define: prod, entryPoints: ["src/app/main.jsx"], outfile: "assets/fleet.js", format: "iife", minify: true, target: "es2019"};
+await build(app);
+
+if (process.argv.includes("--dev")) {
+  const ctx = await context(app);
+  await ctx.watch();
+  const {port} = await ctx.serve({servedir: ".", port: Number(process.env.PORT) || 5180});
+  console.log(`Fleet on http://localhost:${port} · reads config.json · Ctrl C to stop`);
+}
 
 if (process.argv.includes("--smoke")) {
   await build({...common, define: prod, entryPoints: ["scripts/smoke.jsx"], outfile: ".tmp/smoke.cjs", format: "cjs", platform: "node"});
