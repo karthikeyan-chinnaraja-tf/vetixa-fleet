@@ -13,6 +13,21 @@ Still to be decided by the team, none of which changes the screens' structure:
 - Payment provider, accounting system and GST treatment.
 - Whether Support inbox and Adoption are built; both are sample pages.
 
+## Decisions after the baseline (10 Dec 2026)
+
+Made after reviewing the design against `petcare-backend` and `petcare-frontend`. Where a line here differs from a section below, this one wins. The prototype screens still show the earlier assumptions until they are brought in line.
+
+- **What an organization is.** A Fleet organization is the backend's `organization` row, one per schema. Clinic groups stay as brands inside an organization and show as a grouping on the clinics tab.
+- **Tenancy.** One schema per organization is confirmed. It is to be written into the backend's `docs/contracts/tenancy.md`, which today describes one schema. Comfortable in the hundreds of organizations; revisit in the thousands.
+- **Fleet roles.** Three: Viewer (reads everything), Ops (provisioning, announcements, support sessions, recording payments) and Engineer (migrations, flags, fleet-wide switches, restore). They live in Fleet's own sign-in and are never added to the clinic app's roles. Suspend, delete, restore and fleet-wide switches need a fresh MFA prompt and a reason. Delete and restore need a second person.
+- **Organization owner.** The owner is the global `PLATFORM_ADMIN` inside its own schema. Vetixa staff hold no clinic-app role. This changes what `PLATFORM_ADMIN` means in the backend's `roles.md`; fields that are truly platform-wide move to the admin API.
+- **Support access.** Vetixa staff use Fleet's time-boxed, read-only, logged sessions, built as targeted lookups inside Fleet and not as a sign-in to the clinic app. The clinic `SUPPORT` role stays, as the clinic's own help-desk staff.
+- **Offline changes the server would refuse.** Drain, then enforce: the server accepts a device's queued changes until that device has synced once after a restriction began, then refuses new ones. A version below the minimum updates first, then syncs. Changes refused repeatedly show in Fleet for support to resolve.
+- **Non-payment.** No read-only mode. At day 30 SMS and WhatsApp stop and new seats and clinics are blocked. Clinical records keep working. Suspension is a manual decision after a call to the owner, with read access and export kept. This replaces "read-only at day 30, suspended at day 45" below.
+- **Deferred screens.** Data import, Health and SLOs, Incidents, Messages, Support, Adoption and Cost per org are hidden from the menu and left in the repository.
+- **Pricing.** One flat price, per clinic or per seat, with no module gating. The unit and the amount are still to set. Plans, modules, add-ons and grants are future scope; this replaces the module assumptions below for now.
+- **Billing.** By hand until volume hurts: invoices are raised in the accounting tool and payment status is recorded in Fleet. A subscription-billing product (for example Razorpay with Zoho Books or Zoho Billing) is future scope. GST treatment goes to the accountant.
+
 ## Tenancy and database
 
 - One schema per organization, in one database, on one production instance (`pg-prod-02`, ap-south-1).

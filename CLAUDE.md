@@ -69,7 +69,7 @@ Progress from this prototype to the working product is tracked in the artifact "
 
 Update it in the same piece of work as any change to the plan, the design or the code, in this repository or in `petcare-backend` / `petcare-frontend` when the change is Fleet work. That covers a work item started, finished or blocked, a screen moved from sample to real data, a decision made, and a phase or screen added, cut or deferred.
 
-- All content is the `TRACKER` object in the page's script. Edit only that: item `status`, screen `data` and `backing`, decision `status` and `answer`, risks.
+- All content is the `TRACKER` object in the page's script. Edit only that: item `status`, screen `data` and `backing`, decision `status` and `answer`, risks, and the `future` list for work agreed as later scope.
 - On every edit set `updated` and add a line at the top of `log` saying what changed.
 - Read the page first (`read_artifact`) and change it with `edit_version`; do not rewrite the page from memory.
 - Report a status as done only when the work is merged or verified, not when it is started.
