@@ -61,17 +61,18 @@ const ROUTES = {
   "adoption": AdoptionPage,
 };
 
-const ORG_TABS = ["overview", "clinics", "sync", "subscription", "config", "flags", "usage", "audit"];
+export const ORG_TABS = ["overview", "clinics", "sync", "subscription", "config", "flags", "usage", "audit"];
 
-export const ROUTE_NAMES = [
-  ...Object.keys(ROUTES),
-  ...ORG_TABS.map(t => t === "overview" ? "org-harborview" : "org-harborview-" + t),
-];
+// An organization's pages: #org-<slug> and #org-<slug>-<tab>. The slug is the organization's code as one plain word.
+export const orgRouteNames = slug => ORG_TABS.map(t => (t === "overview" ? `org-${slug}` : `org-${slug}-${t}`));
+
+// Every route that works in sample mode. The checks walk this list.
+export const ROUTE_NAMES = [...Object.keys(ROUTES), ...orgRouteNames("harborview")];
 
 export function App({initialRoute}) {
   const route = useRoute(initialRoute);
   const org = /^org-([a-z0-9]+)(?:-([a-z]+))?$/.exec(route);
-  if (org) return <OrgDetailPage orgId={org[1]} tab={ORG_TABS.includes(org[2]) ? org[2] : "overview"}/>;
+  if (org) return <OrgDetailPage orgKey={org[1]} tab={ORG_TABS.includes(org[2]) ? org[2] : "overview"}/>;
   const Page = ROUTES[route] || OverviewPage;
   return <Page/>;
 }

@@ -2,7 +2,7 @@
 import React from "react";
 import {alpha} from "../../../shared/ui/index.js";
 import {C, FONT_SANS, FONT_MONO, FI, Pill, Code, Card, CardHead, ColHead, Mono, KpiStrip, FilterChips, KvRows, NoteBox, CardFoot, btnSm, btnXs} from "../../../shared/ui/index.js";
-import {useOrgDetail} from "../application/useOrgDetail.js";
+import {useOrgSample} from "../application/useOrgDetail.js";
 import {configSource, configCounts} from "../domain/org-detail.rules.js";
 
 const GRID = "minmax(170px,1.2fr) minmax(170px,1.4fr) 112px 96px";
@@ -38,7 +38,7 @@ function ConfigRow({row, last, onReset}) {
 }
 
 export function OrgConfigTab() {
-  const {ORG, ORG_SUB, ORG_CONFIG, ORG_CONFIG_CHANGES} = useOrgDetail();
+  const {ORG, ORG_SUB, ORG_CONFIG, ORG_CONFIG_CHANGES} = useOrgSample();
   const [sections, setSections] = React.useState(ORG_CONFIG);
   const [filter, setFilter] = React.useState("all");
   const counts = configCounts(sections);

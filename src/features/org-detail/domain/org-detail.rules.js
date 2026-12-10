@@ -18,3 +18,15 @@ export const configCounts = sections => {
   const n = id => rows.filter(r => configSource(r).id === id).length;
   return {total: rows.length, override: n("override"), own: n("own"), owner: n("owner"), plan: n("plan"), default: n("default")};
 };
+
+// Tabs that read the admin API. The others have no API yet.
+export const WIRED_TABS = ["overview", "clinics", "audit"];
+export const ORG_STATE = {
+  live: {tone: "ok", label: "Live"},
+  provisioning: {tone: "info", label: "Onboarding"},
+  suspended: {tone: "warn", label: "Suspended"},
+  unknown: {tone: "idle", label: "Unknown"},
+};
+// A clinic or group status from the API, for a pill. Only ACTIVE is known to be healthy.
+export const statusTone = status => (status === "ACTIVE" ? "ok" : status === "PENDING" ? "info" : "idle");
+export const statusLabel = status => String(status || "unknown").toLowerCase().replace(/_/g, " ");

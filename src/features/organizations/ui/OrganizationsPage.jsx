@@ -1,62 +1,77 @@
-// fleet-orgs.jsx — Module 3: Organizations registry (cross-tenant, lifecycle-first).
+// OrganizationsPage.jsx — Organizations registry: one row per organization, which is one database schema.
 import React from "react";
-import {alpha} from "../../../shared/ui/index.js";
-import {C, FONT_SANS, FONT_MONO, FONT_SERIF, TONE, useT, FI, Pill, Code, Card, CardHead, ColHead, FleetGroup, Bar, Spark, Dot, OrgMark, Mono, Kbd, InspectorRow, btnLine, btnTerra, btnInk, FleetShell, navigate} from "../../../shared/ui/index.js";
+import {alpha, C, FONT_SANS, FI, Pill, Card, ColHead, Dot, OrgMark, Mono, btnLine, btnTerra, FleetShell, KpiStrip, FilterChips, Remote, CardFoot} from "../../../shared/ui/index.js";
+import {formatDate, timeAgo} from "../../../shared/domain/time.js";
 import {useOrganizations} from "../application/useOrganizations.js";
-import {STATE} from "../domain/organizations.rules.js";
+import {STATE, stateChips, filterOrganizations, organizationTotals} from "../domain/organizations.rules.js";
 
-const RGRID = "minmax(150px, 1fr) 112px 60px 30px 40px 72px 44px";
+const num = n => (typeof n === "number" ? n.toLocaleString("en-IN") : "");
+const NumCell = ({children}) => <div style={{textAlign: "right"}}><Mono size={11.5}>{children}</Mono></div>;
 
-function Organizations() {
-  const {REG, TOTAL} = useOrganizations();
-  const [filter, setFilter] = React.useState("all");
-  const [sel, setSel] = React.useState([]);
-  const rows = filter === "all" ? REG : REG.filter(o => o.state === filter);
-  const count = k => REG.filter(o => o.state === k).length;
-  const chips = [
-    {id: "all", label: "All", n: REG.length},
-    {id: "live", label: "Live", n: count("live")},
-    {id: "provisioning", label: "Onboarding", n: count("provisioning"), accent: true},
-    {id: "suspended", label: "Suspended", n: count("suspended"), accent: true},
-    {id: "churned", label: "Churned", n: count("churned")},
+// One list of columns per data source. The API has no health, backlog, storage, version or plan yet, so those are not drawn.
+const COLUMNS = {
+  api: [
+    {label: "Groups", width: "50px", right: true, cell: o => <NumCell>{num(o.groups)}</NumCell>},
+    {label: "Clinics", width: "64px", right: true, cell: o => <NumCell>{num(o.activeClinics)}/{num(o.clinics)}</NumCell>},
+    {label: "Staff", width: "48px", right: true, cell: o => <NumCell>{num(o.staff)}</NumCell>},
+    {label: "Clients", width: "62px", right: true, cell: o => <NumCell>{num(o.clients)}</NumCell>},
+    {label: "Patients", width: "62px", right: true, cell: o => <NumCell>{num(o.patients)}</NumCell>},
+    {label: "Created", width: "84px", cell: o => <div className="fl-nw" style={{minWidth: 0}}><Mono size={10.5} color={C.muted}>{formatDate(o.createdAt)}</Mono></div>},
+    {label: "Last activity", width: "minmax(84px, 0.6fr)", cell: o => <div className="fl-nw" style={{minWidth: 0}}><Mono size={10.5} color={C.muted}>{timeAgo(o.lastActivityAt) || "None yet"}</Mono></div>},
+  ],
+  sample: [
+    {label: "Cl", width: "30px", right: true, cell: o => <NumCell>{o.clinics}</NumCell>},
+    {label: "Seats", width: "40px", right: true, cell: o => <NumCell>{o.staff}</NumCell>},
+    {label: "Created", width: "84px", cell: o => <div className="fl-nw" style={{minWidth: 0}}><Mono size={10.5} color={C.muted}>{o.created}</Mono></div>},
+    {label: "Health", width: "44px", right: true, cell: o => (
+      <div style={{display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 6}}>
+        {o.offline > 0 && <FI name="wifiOff" size={12} color={C.rust}/>}
+        <Dot tone={o.tone} pulse={o.tone === "crit"}/>
+      </div>
+    )},
+  ],
+};
+
+function kpisFor(page) {
+  const t = organizationTotals(page.rows);
+  const items = [
+    {label: "Organizations", value: num(page.total), sub: `${num(t.live)} live`, tone: "idle"},
+    {label: "Clinics", value: num(t.clinics), sub: t.activeClinics == null ? "across these rows" : `${num(t.activeClinics)} active`, tone: "idle"},
+    {label: "Staff", value: num(t.staff), sub: "with an active clinic membership", tone: "idle"},
   ];
-  const toggle = c => setSel(s => s.includes(c) ? s.filter(x => x !== c) : [...s, c]);
+  if (t.clients != null) items.push({label: "Clients", value: num(t.clients), sub: "across all organizations", tone: "idle"});
+  if (t.patients != null) items.push({label: "Patients", value: num(t.patients), sub: "across all organizations", tone: "idle"});
+  return items;
+}
+
+function OrganizationsList({page}) {
+  const live = page.source === "api";
+  const [filter, setFilter] = React.useState("all");
+  const [text, setText] = React.useState("");
+  const [sel, setSel] = React.useState([]);
+  const rows = filterOrganizations(page.rows, filter, text);
+  const columns = COLUMNS[page.source];
+  // Bulk actions are part of the design and have no API yet, so the selection column shows in sample mode only.
+  const grid = `${live ? "" : "20px "}minmax(150px, 1fr) 112px ${columns.map(c => c.width).join(" ")}`;
+  const toggle = id => setSel(s => (s.includes(id) ? s.filter(x => x !== id) : [...s, id]));
 
   return (
-    <FleetShell
-      active="orgs"
-      title="Organizations"
-      caption={`${TOTAL} tenants · one Postgres schema each · ap-south-1`}
-      updated="Updated 4 min ago"
-      actions={<React.Fragment>
-        <button style={btnLine}><FI name="download" size={13} color={C.inkSoft}/>Export CSV</button>
-        <a href="#provisioning" style={{...btnTerra, textDecoration: "none"}}><FI name="wand" size={13} color={C.onAccent}/>New organization</a>
-      </React.Fragment>}
-    >
+    <React.Fragment>
+      <KpiStrip items={kpisFor(page)} min={150}/>
       <Card>
-        <div style={{padding: "7px 12px", background: C.cardAlt, borderBottom: `1px solid ${C.line}`, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap"}}>
-          {chips.map(c => {
-            const on = filter === c.id;
-            return <button key={c.id} onClick={() => setFilter(c.id)} style={{
-              display: "inline-flex", alignItems: "center", gap: 7, padding: "5px 12px", borderRadius: 999,
-              background: on ? C.ink : "transparent", color: on ? C.card : C.inkSoft,
-              border: on ? "0" : `1px solid ${C.line}`, fontSize: 11.5, fontWeight: 500,
-              cursor: "pointer", fontFamily: FONT_SANS, flexShrink: 0,
-            }}>{c.label}
-              <span style={{fontFamily: FONT_MONO, fontSize: 10, fontWeight: 700, color: on ? C.card : (c.accent && c.n ? C.rust : C.muted)}}>{c.n}</span>
-            </button>;
-          })}
-          <div style={{marginLeft: "auto", display: "flex", alignItems: "center", gap: 8, padding: "5px 11px", background: C.card, border: `1px solid ${C.line}`, borderRadius: 999, minWidth: 0}}>
-            <FI name="search" size={12} color={C.muted}/>
-            <span className="fl-nw" style={{fontSize: 11.5, color: C.mutedSoft, minWidth: 0}}>Name, code or schema…</span>
-          </div>
+        <div style={{background: C.cardAlt}}>
+          <FilterChips chips={stateChips(page.rows)} value={filter} onChange={setFilter}>
+            <label style={{display: "flex", alignItems: "center", gap: 8, padding: "4px 11px", background: C.card, border: `1px solid ${C.line}`, borderRadius: 999, minWidth: 0}}>
+              <FI name="search" size={12} color={C.muted}/>
+              <input aria-label="Filter organizations" value={text} onChange={e => setText(e.target.value)} placeholder="Name, code or schema" style={{
+                border: 0, outline: "none", background: "transparent", padding: 0, minWidth: 0, width: 150, fontFamily: FONT_SANS, fontSize: 11.5, color: C.ink,
+              }}/>
+            </label>
+          </FilterChips>
         </div>
 
         {sel.length > 0 && (
-          <div style={{
-            padding: "6px 14px", background: C.ink, color: C.card,
-            display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap",
-          }}>
+          <div style={{padding: "6px 14px", background: C.ink, color: C.card, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap"}}>
             <span style={{fontSize: 11.5, fontWeight: 600}}>{sel.length} selected</span>
             <div style={{display: "flex", gap: 7, marginLeft: "auto", flexWrap: "wrap"}}>
               {["Assign rollout ring", "Set flags", "Dump schemas to S3"].map(a => (
@@ -73,60 +88,69 @@ function Organizations() {
           </div>
         )}
 
-        <ColHead grid={`20px ${RGRID}`} gap={8} cols={[
-          {label: ""}, {label: "Organization"}, {label: "State"}, {label: "Plan"},
-          {label: "Cl", right: true}, {label: "Seats", right: true}, {label: "Created"}, {label: "Health", right: true},
-        ]}/>
+        <ColHead grid={grid} gap={8} cols={[...(live ? [] : [{label: ""}]), {label: "Organization"}, {label: "State"}, ...columns]}/>
 
+        {rows.length === 0 && <div style={{padding: "12px 14px", fontSize: 12, color: C.muted}}>{page.rows.length ? "No organization matches this filter." : "There are no organizations yet."}</div>}
         {rows.map((o, i) => {
-          const st = STATE[o.state];
-          const checked = sel.includes(o.code);
+          const st = STATE[o.state] || STATE.unknown;
+          const checked = sel.includes(o.id);
           return (
-            <div key={o.code} style={{
-              display: "grid", gridTemplateColumns: `20px ${RGRID}`, gap: 8, alignItems: "center",
+            <div key={o.id} style={{
+              display: "grid", gridTemplateColumns: grid, gap: 8, alignItems: "center",
               padding: "7px 14px", borderBottom: i === rows.length - 1 ? "none" : `1px solid ${C.lineSoft}`,
               background: checked ? alpha(C.bgDeep, "55") : o.tone === "crit" ? alpha(C.red, "06") : "transparent",
-              /* churned orgs are marked by their pill and stay fully readable */
             }}>
-              <button onClick={() => toggle(o.code)} role="checkbox" aria-checked={checked} aria-label={`Select ${o.name}`} style={{
-                width: 15, height: 15, borderRadius: 4, cursor: "pointer", padding: 0,
-                background: checked ? C.sageDark : C.bg, border: `1px solid ${checked ? C.sageDark : C.muted}`,
-                display: "flex", alignItems: "center", justifyContent: "center",
-              }}>{checked && <FI name="check" size={10} color={C.onAccent} stroke={3}/>}</button>
-
-              <a href="#org-harborview" style={{display: "flex", alignItems: "center", gap: 10, minWidth: 0, textDecoration: "none"}}>
-                <OrgMark code={o.code} color={o.color} size={26} radius={7}/>
+              {!live && (
+                <button onClick={() => toggle(o.id)} role="checkbox" aria-checked={checked} aria-label={`Select ${o.name}`} style={{
+                  width: 15, height: 15, borderRadius: 4, cursor: "pointer", padding: 0,
+                  background: checked ? C.sageDark : C.bg, border: `1px solid ${checked ? C.sageDark : C.muted}`,
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                }}>{checked && <FI name="check" size={10} color={C.onAccent} stroke={3}/>}</button>
+              )}
+              <a href={`#${o.route}`} style={{display: "flex", alignItems: "center", gap: 10, minWidth: 0, textDecoration: "none"}}>
+                <OrgMark code={o.mark} color={o.color} size={26} radius={7}/>
                 <div style={{minWidth: 0}}>
                   <div className="fl-nw" style={{fontSize: 12, fontWeight: 600, color: C.ink}}>{o.name}</div>
                   {o.note
                     ? <div className="fl-nw" style={{fontSize: 10, color: o.tone === "crit" ? C.rust : C.muted}}>{o.note}</div>
-                    : <span className="fl-nw" style={{display: "block", minWidth: 0}}><Mono size={10} color={C.mutedSoft}>{o.schema}</Mono></span>}
+                    : <span className="fl-nw" style={{display: "block", minWidth: 0}}><Mono size={10} color={C.muted}>{o.schema}</Mono></span>}
                 </div>
               </a>
-
               <div><Pill tone={st.tone} pulse={o.state === "provisioning"}>{st.label}</Pill></div>
-              <div className="fl-nw" style={{fontSize: 11.5, color: C.inkSoft, minWidth: 0}}>{o.plan === "Provisioning" ? "—" : o.plan}</div>
-              <div style={{textAlign: "right"}}><Mono size={11.5}>{o.clinics}</Mono></div>
-              <div style={{textAlign: "right"}}><Mono size={11.5}>{o.seats}</Mono></div>
-              <div className="fl-nw" style={{minWidth: 0}}><Mono size={10.5} color={C.muted}>{o.created}</Mono></div>
-              <div style={{display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 6}}>
-                {o.offline > 0 && <FI name="wifiOff" size={12} color={C.rust}/>}
-                <Dot tone={o.tone} pulse={o.tone === "crit"}/>
-              </div>
+              {columns.map(c => <React.Fragment key={c.label}>{c.cell(o)}</React.Fragment>)}
             </div>
           );
         })}
 
-        <div style={{
-          padding: "6px 14px", background: C.cardAlt, borderTop: `1px solid ${C.line}`,
-          display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14, flexWrap: "wrap",
-        }}>
-          <span style={{fontSize: 11, color: C.muted}}>Showing {rows.length} of {TOTAL} organizations</span>
-          <span style={{fontSize: 11, color: C.muted}}>Read from the tenant catalog · <Mono size={10.5}>platform.orgs</Mono> · an org is Live once its go-live checklist is complete</span>
-        </div>
+        <CardFoot>
+          <span>Showing {rows.length} of {page.total} organizations</span>
+          <span>{live
+            ? "One row per organization, which is one schema. Uptime, latency, sync backlog, storage and app version are not measured yet."
+            : "Sample rows. An organization is live once its go-live checklist is complete."}</span>
+        </CardFoot>
       </Card>
-    </FleetShell>
+    </React.Fragment>
   );
 }
 
-export default Organizations;
+export default function OrganizationsPage() {
+  const remote = useOrganizations();
+  const page = remote.data;
+  const live = !!page && page.source === "api";
+  return (
+    <FleetShell
+      active="orgs"
+      wired
+      title="Organizations"
+      caption={page ? `${page.total} organizations · one Postgres schema each` : "One Postgres schema each"}
+      actions={<React.Fragment>
+        {live
+          ? <button style={btnLine} onClick={remote.reload}><FI name="refresh" size={13} color={C.inkSoft}/>Refresh</button>
+          : <button style={btnLine}><FI name="download" size={13} color={C.inkSoft}/>Export CSV</button>}
+        <a href="#provisioning" style={{...btnTerra, textDecoration: "none"}}><FI name="wand" size={13} color={C.onAccent}/>New organization</a>
+      </React.Fragment>}
+    >
+      <Remote remote={remote} what="organizations">{data => <OrganizationsList page={data}/>}</Remote>
+    </FleetShell>
+  );
+}
