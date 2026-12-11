@@ -1,8 +1,9 @@
-// org-detail.repository.js — one organization: its header, clinic groups and clinics, and its audit log.
+// org-detail.repository.js — one organization: its header, clinic groups and clinics, its devices and its audit log.
 // The admin API in api mode. In sample mode the same shapes come from org-detail.sample.js.
 import {adminApi, isSampleMode, AdminApiError} from "../../../shared/infrastructure/adminApi.js";
 import {loadOrganizations, mapOrganization, ORGANIZATION_FIELDS} from "../../../shared/infrastructure/organizationsDirectory.js";
 import {loadAuditEvents} from "../../../shared/infrastructure/auditEvents.js";
+import {loadSyncSummary, loadDevices, loadSyncFailures} from "../../../shared/infrastructure/deviceSync.js";
 import {findOrgBySlug} from "../../../shared/domain/orgIdentity.js";
 import {SAMPLE_DETAIL, SAMPLE_BUNDLE} from "./org-detail.sample.js";
 
@@ -47,6 +48,10 @@ export const orgDetailRepository = {
     return mapOrganizationDetail((await adminApi.query(ORGANIZATION_QUERY, {id: org.id})).organization);
   },
   auditEvents: (organizationId, cursor) => loadAuditEvents({organizationId}, cursor, 25),
+  // Devices and sync: api mode only. In sample mode the tab shows the design's sample instead.
+  syncSummary: organizationId => loadSyncSummary(organizationId),
+  devices: (organizationId, filter, cursor) => loadDevices({organizationId, ...filter}, cursor),
+  syncFailures: (organizationId, cursor) => loadSyncFailures(organizationId, cursor),
   // The tabs the API cannot fill yet read this in sample mode. It is never shown in api mode.
   sample: () => SAMPLE_BUNDLE,
 };

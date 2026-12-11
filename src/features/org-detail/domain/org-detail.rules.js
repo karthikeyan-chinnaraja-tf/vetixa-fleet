@@ -20,7 +20,7 @@ export const configCounts = sections => {
 };
 
 // Tabs that read the admin API. The others have no API yet.
-export const WIRED_TABS = ["overview", "clinics", "audit"];
+export const WIRED_TABS = ["overview", "clinics", "sync", "audit"];
 export const ORG_STATE = {
   live: {tone: "ok", label: "Live"},
   provisioning: {tone: "info", label: "Onboarding"},
