@@ -1,6 +1,7 @@
 // app-releases.repository.js — the clinic app's release feed, per platform and channel.
 // The admin API in api mode; app-releases.sample.js in sample mode.
 import {adminApi, isSampleMode} from "../../../shared/infrastructure/adminApi.js";
+import {VERSION_FIELDS, mapVersionCount} from "../../../shared/infrastructure/deviceSync.js";
 import {sampleAppReleases} from "./app-releases.sample.js";
 
 export const APP_RELEASES_QUERY = `query FleetAppReleases {
@@ -33,6 +34,15 @@ export function mapAppReleases(feed) {
   };
 }
 
+// The admin API has no query for versions alone; they come with the fleet overview.
+export const DEVICE_VERSIONS_QUERY = `query FleetDeviceVersions {
+  overview { generatedAt deviceCount versions { ${VERSION_FIELDS} } }
+}`;
+
+export const mapDeviceVersions = o => ({generatedAt: o.generatedAt, devices: o.deviceCount, versions: o.versions.map(mapVersionCount)});
+
 export const appReleasesRepository = {
   load: async () => (isSampleMode() ? sampleAppReleases() : mapAppReleases((await adminApi.query(APP_RELEASES_QUERY)).appReleases)),
+  // Api mode only: the sample page has its own device counts.
+  deviceVersions: async () => mapDeviceVersions((await adminApi.query(DEVICE_VERSIONS_QUERY)).overview),
 };

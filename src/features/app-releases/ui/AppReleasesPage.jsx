@@ -1,10 +1,12 @@
 // AppReleasesPage.jsx — App releases: what each channel of the clinic app is serving, read from the release feed.
-// Publishing, rollout by ring and device counts have no API yet; the design for them shows in sample mode only.
+// Devices on each version come from the fleet overview. Publishing and rollout by ring have no API yet; the design
+// for them shows in sample mode only.
 import React from "react";
-import {alpha, C, FI, Pill, Code, Card, CardHead, Dot, Mono, btnLine, btnTerra, FleetShell, KpiStrip, KvRows, Rows, Two, Txt, StepList, CodeBlock, CardFoot, Remote, LaterPhase, btnXs, btnOff} from "../../../shared/ui/index.js";
-import {formatDate, timeAgo} from "../../../shared/domain/time.js";
-import {useAppReleases} from "../application/useAppReleases.js";
-import {RELEASE_STATE, canPromote, channelLabel, rolloutLabel, sizeLabel, shortHash} from "../domain/app-releases.rules.js";
+import {alpha, C, FI, Pill, Code, Card, CardHead, Dot, Mono, btnLine, btnTerra, FleetShell, KpiStrip, KvRows, Rows, Two, Txt, StepList, CodeBlock, CardFoot, Remote, LoadingCard, ErrorCard, VersionRows, btnXs, btnOff} from "../../../shared/ui/index.js";
+import {formatDate, formatDateTime, timeAgo} from "../../../shared/domain/time.js";
+import {num} from "../../../shared/domain/numbers.js";
+import {useAppReleases, useDeviceVersions} from "../application/useAppReleases.js";
+import {RELEASE_STATE, canPromote, channelLabel, rolloutLabel, sizeLabel, shortHash, versionTag} from "../domain/app-releases.rules.js";
 
 const AR_GRID = "minmax(150px,1.4fr) 64px minmax(110px,1fr) minmax(110px,1fr) 62px 96px";
 const CH_GRID = "minmax(130px,1.1fr) minmax(130px,1.3fr) 96px 92px minmax(96px,0.8fr) 84px";
@@ -29,10 +31,27 @@ export default function AppReleasesPage() {
   );
 }
 
+// Devices on each version, from every device's last report. Shown whether or not the feed can be read.
+function DeviceVersions({channels}) {
+  const remote = useDeviceVersions();
+  if (remote.status === "error") return <ErrorCard error={remote.error} what="the devices on each version" onRetry={remote.reload}/>;
+  if (!remote.data) return <LoadingCard what="the devices on each version"/>;
+  const page = remote.data;
+  return (
+    <Card>
+      <CardHead icon="monitor" title="Devices on each version" caption={`${num(page.devices)} ${page.devices === 1 ? "device has" : "devices have"} reported · counted ${formatDateTime(page.generatedAt)}`}
+        right={<button style={btnXs} onClick={remote.reload}><FI name="refresh" size={12} color={C.inkSoft}/>Refresh</button>}/>
+      <VersionRows versions={page.versions} tagFor={v => versionTag(channels, v)}/>
+      <CardFoot><span>The version each device last reported, across every organization. A device does not report its channel, so Fleet does not count how many are below a channel's minimum.</span></CardFoot>
+    </Card>
+  );
+}
+
 function LiveReleases({feed}) {
   const [selected, setSelected] = React.useState(feed.channels.length ? feed.channels[0].key : "");
   if (!feed.available) {
     return (
+      <React.Fragment>
       <Card pad="14px 16px">
         <div style={{display: "flex", alignItems: "flex-start", gap: 12}}>
           <FI name="alert" size={16} color={C.rust}/>
@@ -43,6 +62,8 @@ function LiveReleases({feed}) {
           </div>
         </div>
       </Card>
+      <DeviceVersions channels={[]}/>
+      </React.Fragment>
     );
   }
   const current = feed.channels.find(c => c.key === selected) || feed.channels[0] || null;
@@ -82,9 +103,7 @@ function LiveReleases({feed}) {
             )}
             <CardFoot><span>Read from the release feed the clinic app checks for updates. A device below the minimum must update before it syncs.</span></CardFoot>
           </Card>
-          <LaterPhase icon="monitor" title="Devices per version" needs="device heartbeats, planned for phase 2.">
-            How many devices run each version, and how many are below the minimum.
-          </LaterPhase>
+          <DeviceVersions channels={feed.channels}/>
         </div>
 
         <div className="fl-rail">
