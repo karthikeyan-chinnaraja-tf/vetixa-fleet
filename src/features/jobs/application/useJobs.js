@@ -1,9 +1,13 @@
-// useJobs.js — jobs, their filter sets and the headline numbers.
+// useJobs.js — the page's use cases: the jobs, the paged record of runs, and the sample page's headline numbers.
+import {useRemote, usePaged} from "../../../shared/application/useRemote.js";
 import {jobsRepository} from "../infrastructure/jobs.repository.js";
 import {jobFilters} from "../domain/jobs.rules.js";
 
-export function useJobs() {
-  const {JOBS, NEXT} = jobsRepository.load();
+export const useJobs = () => useRemote(() => jobsRepository.load(), []);
+export const useJobRuns = filter => usePaged(cursor => jobsRepository.runs(filter, cursor), [JSON.stringify(filter)]);
+
+// Sample mode only: the design's filter sets and KPI strip.
+export function sampleJobsView({JOBS, NEXT}) {
   const sets = jobFilters(JOBS);
   const count = r => JOBS.filter(j => j.result === r).length;
   const kpis = [
