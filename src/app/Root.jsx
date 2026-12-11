@@ -31,10 +31,6 @@ function Gate({session, title, children, actions}) {
   );
 }
 
-const hasRoute = () => {
-  try { return !!window.location.hash.replace(/^#/, ""); } catch (e) { return false; }
-};
-
 export function Root() {
   const session = useSession();
   switch (session.status) {
@@ -66,7 +62,7 @@ export function Root() {
         </Gate>
       );
     default:
-      // Against a real API the first screen is one that shows real data.
-      return <App initialRoute={session.mode === "api" && !hasRoute() ? "organizations" : undefined}/>;
+      // Both modes open on Fleet overview: against a real API it reads the admin API.
+      return <App/>;
   }
 }

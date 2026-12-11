@@ -8,7 +8,13 @@ import {MODULES, menuFor, itemById, sectionOf} from "../src/shared/ui/shell/navi
 import {toApiFilter, EMPTY_FILTER, teamKpis} from "../src/features/audit/domain/audit.rules.js";
 import {resolvePreferences, PREFERENCES, ROLES, PERMISSIONS, can} from "../src/features/settings/domain/settings.rules.js";
 import {stateChips, filterOrganizations, organizationTotals} from "../src/features/organizations/domain/organizations.rules.js";
-import {rolloutLabel, sizeLabel, shortHash, channelLabel} from "../src/features/app-releases/domain/app-releases.rules.js";
+import {rolloutLabel, sizeLabel, shortHash, channelLabel, versionTag} from "../src/features/app-releases/domain/app-releases.rules.js";
+import {num, plural} from "../src/shared/domain/numbers.js";
+import {DEVICE_STATES, deviceState, deviceRowTone, syncKpis, deviceStateChips, versionChoices, versionShares, EMPTY_DEVICE_FILTER, THRESHOLDS_NOTE} from "../src/shared/domain/deviceState.js";
+import {describeSchedule, formatDuration, jobState, runStatus, isUnhealthy, jobRowTone, filterJobs, jobChips, jobKpis} from "../src/features/jobs/domain/jobs.rules.js";
+import {queueRowTone, queuesCaption} from "../src/features/sync/domain/sync.rules.js";
+import {severityOf, eventRowTone, EMPTY_EVENT_FILTER, hasEventFilter, toEventFilter, securityKpis, typeShares} from "../src/features/security-events/domain/security-events.rules.js";
+import {lookReasons, needsALook, overviewRowTone, overviewChips, filterOverview, overviewKpis} from "../src/features/overview/domain/overview.rules.js";
 import {referenceTotals} from "../src/features/reference-data/domain/reference-data.rules.js";
 import {statusTone, statusLabel, WIRED_TABS} from "../src/features/org-detail/domain/org-detail.rules.js";
 
@@ -101,7 +107,7 @@ test("non-payment: day 30 restricts, nothing is ever read-only, and lateness alo
 });
 
 const DEFERRED = ["dataimport", "health", "incidents", "messages", "support", "adoption", "cost"];
-const WIRED = ["orgs", "orgdetail", "audit", "refdata", "appreleases", "settings"];
+const WIRED = ["overview", "orgs", "orgdetail", "sync", "jobs", "security", "audit", "refdata", "appreleases", "settings"];
 const menuIds = (mode, active) => menuFor(mode, active).flatMap(g => g.items.map(it => it.id));
 
 test("the seven deferred screens are not in the menu in either mode, and are still known pages", () => {
@@ -111,7 +117,7 @@ test("the seven deferred screens are not in the menu in either mode, and are sti
   assert.equal(sectionOf(menuFor("api"), "incidents").section, "Monitoring", "a deferred page opened by its address still has a section");
 });
 
-test("exactly the six wired pages are marked as reading the API", () => {
+test("exactly the ten wired pages are marked as reading the API", () => {
   assert.deepEqual(MODULES.flatMap(g => g.items).filter(it => it.wired).map(it => it.id).sort(), [...WIRED].sort());
 });
 
@@ -181,5 +187,166 @@ test("reference totals and clinic status pills", () => {
   assert.deepEqual(referenceTotals({datasets: [{rows: 5, clinicAdded: 1}, {rows: 7, clinicAdded: 0}], pendingCount: 2}), {datasets: 2, rows: 12, clinicAdded: 1, pending: 2});
   assert.deepEqual([statusTone("ACTIVE"), statusTone("PENDING"), statusTone("INACTIVE"), statusTone("SOMETHING_NEW")], ["ok", "info", "idle", "idle"]);
   assert.deepEqual([statusLabel("PENDING_SETUP"), statusLabel(null)], ["pending setup", "unknown"]);
-  assert.deepEqual(WIRED_TABS, ["overview", "clinics", "audit"]);
+  assert.deepEqual(WIRED_TABS, ["overview", "clinics", "sync", "audit"]);
+});
+
+// ---- Phase 2: telemetry ----
+
+test("counts read as numbers, and anything that is not a number reads as nothing, never as zero", () => {
+  assert.deepEqual([num(0), num(1234567), num(null), num(undefined), num("7"), num(NaN)], ["0", "12,34,567", "", "", "", ""]);
+  assert.deepEqual([plural(1, "device", "devices"), plural(0, "device", "devices"), plural(2, "device", "devices")], ["1 device", "0 devices", "2 devices"]);
+});
+
+test("a schedule in plain words: rate expressions", () => {
+  assert.equal(describeSchedule("rate(15 minutes)"), "Every 15 minutes");
+  assert.equal(describeSchedule("rate(1 minute)"), "Every minute");
+  assert.equal(describeSchedule("rate(1 hour)"), "Every hour");
+  assert.equal(describeSchedule("rate(6 hours)"), "Every 6 hours");
+  assert.equal(describeSchedule("rate(1 day)"), "Every day");
+  assert.equal(describeSchedule("rate(7 days)"), "Every 7 days");
+  assert.equal(describeSchedule("  RATE( 5  minutes ) "), "Every 5 minutes");
+});
+
+test("a schedule in plain words: cron expressions, always in UTC", () => {
+  assert.equal(describeSchedule("cron(30 0 * * ? *)"), "Every day at 00:30 UTC");
+  assert.equal(describeSchedule("cron(5 14 ? * * *)"), "Every day at 14:05 UTC");
+  assert.equal(describeSchedule("cron(* * * * ? *)"), "Every minute");
+  assert.equal(describeSchedule("cron(0/15 * * * ? *)"), "Every 15 minutes");
+  assert.equal(describeSchedule("cron(*/5 * * * ? *)"), "Every 5 minutes");
+  assert.equal(describeSchedule("cron(0 * * * ? *)"), "Every hour, on the hour UTC");
+  assert.equal(describeSchedule("cron(20 * * * ? *)"), "Every hour at 20 minutes past the hour UTC");
+  assert.equal(describeSchedule("cron(1 0/1 * * ? *)"), "Every hour at 1 minute past the hour UTC");
+  assert.equal(describeSchedule("cron(0 */6 * * ? *)"), "Every 6 hours, from 00:00 UTC");
+  assert.equal(describeSchedule("cron(0 4 ? * SUN *)"), "Every Sunday at 04:00 UTC");
+  assert.equal(describeSchedule("cron(0 4 ? * 1 *)"), "Every Sunday at 04:00 UTC", "in these expressions day 1 is Sunday");
+  assert.equal(describeSchedule("cron(15 3 ? * 7 *)"), "Every Saturday at 03:15 UTC");
+  assert.equal(describeSchedule("cron(0 9 ? * MON-FRI *)"), "Monday to Friday at 09:00 UTC");
+  assert.equal(describeSchedule("cron(0 9 ? * 2-6 *)"), "Monday to Friday at 09:00 UTC");
+  assert.equal(describeSchedule("cron(0 2 1 * ? *)"), "On day 1 of every month at 02:00 UTC");
+  for (const text of ["cron(30 0 * * ? *)", "cron(0 4 ? * SUN *)", "cron(0 2 1 * ? *)", "cron(0 * * * ? *)"]) assert.match(describeSchedule(text), /UTC$/, text);
+});
+
+test("a schedule Fleet cannot read gives no words, so the page shows the expression alone", () => {
+  const unreadable = [
+    null, undefined, "", "every day", "rate(0 minutes)", "rate(5 weeks)", "rate(minutes)", "cron(30 0 * * ?)", "cron(30 0 * * ? * *)", "cron(0 9 L * ? *)",
+    "cron(0 9 ? * 2#1 *)", "cron(0 9 ? JAN *  *)", "cron(0 9 * 6 ? *)", "cron(0 9 * * ? 2027)", "cron(0,30 9 * * ? *)", "cron(0 9-17 * * ? *)", "cron(61 0 * * ? *)",
+    "cron(0 24 * * ? *)", "cron(0 9 ? * FRI-MON *)", "cron(0 9 ? * 8 *)", "cron(0 9 32 * ? *)", "cron(0 9 1 * MON *)", "cron(0/0 * * * ? *)", "0 9 * * *",
+  ];
+  for (const text of unreadable) assert.equal(describeSchedule(text), "", String(text));
+});
+
+test("how long a run took", () => {
+  assert.deepEqual([850, 11000, 59499, 60000, 1280000, 3600000, 3900000].map(formatDuration), ["850 ms", "11 s", "59 s", "1 min", "21 min 20 s", "1 hr", "1 hr 5 min"]);
+  assert.deepEqual([null, undefined, "9000", NaN, -5].map(formatDuration), ["", "", "", "", ""]);
+  assert.equal(formatDuration(0), "0 ms");
+});
+
+test("a job's state is shown as the API gave it; the four unhealthy states are the API's own list", () => {
+  const jobs = ["OK", "RUNNING", "FAILED", "LATE", "STUCK", "NEVER_RAN"].map((state, i) => ({name: "j" + i, state, runs24h: 10, failures24h: state === "FAILED" ? 3 : 0}));
+  assert.deepEqual(jobs.filter(isUnhealthy).map(j => j.state), ["FAILED", "LATE", "STUCK", "NEVER_RAN"]);
+  assert.deepEqual(jobs.map(jobRowTone), [null, null, "crit", "warn", "crit", "warn"]);
+  assert.deepEqual(jobs.map(j => jobState(j.state).label), ["OK", "Running", "Failed", "Late", "Stuck", "Never ran"]);
+  assert.equal(jobState("LATE").meaning, "No run started in twice the job's interval.");
+  assert.equal(jobState("STUCK").meaning, "Still marked running long after its time limit.");
+  assert.deepEqual(jobState("PAUSED_BY_OPS"), {label: "Paused by ops", tone: "idle", meaning: ""}, "a state this build does not know keeps its own name");
+  assert.deepEqual([runStatus("SUCCEEDED").label, runStatus("FAILED").tone, runStatus("TIMED_OUT").label], ["Succeeded", "crit", "Timed out"]);
+  assert.deepEqual(jobChips(jobs).map(c => [c.id, c.n]), [["all", 6], ["attention", 4], ["running", 1]]);
+  assert.deepEqual(filterJobs(jobs, "running").map(j => j.state), ["RUNNING"]);
+  assert.equal(filterJobs(jobs, "attention").length, 4);
+  assert.equal(filterJobs(jobs, "all").length, 6);
+  assert.deepEqual(jobKpis(jobs).map(k => [k.label, k.value]), [["Scheduled jobs", "6"], ["Need a look", "4"], ["Running now", "1"], ["Runs in 24 hours", "60"], ["Failures in 24 hours", "3"]]);
+  assert.deepEqual(jobKpis([]).map(k => k.value), ["0", "0", "0", "0", "0"]);
+  assert.ok(jobKpis([]).every(k => k.tone === "idle"));
+});
+
+test("a device's state is the API's; Fleet only names it and gives the contract's meaning", () => {
+  assert.deepEqual(DEVICE_STATES.map(s => deviceState(s).label), ["Healthy", "Behind", "Failing", "Silent"]);
+  assert.equal(deviceState("FAILING").meaning, "It holds changes it has stopped retrying.");
+  assert.equal(deviceState("SILENT").meaning, "No report for three days.");
+  assert.equal(deviceState("BEHIND").meaning, "Unsent changes and no successful push for an hour.");
+  assert.deepEqual(deviceState("REVOKED_BY_OWNER"), {label: "Revoked by owner", tone: "idle", meaning: ""});
+  assert.deepEqual(["HEALTHY", "BEHIND", "FAILING", "SILENT", "NEW"].map(deviceRowTone), [null, "warn", "crit", "warn", null]);
+  assert.match(THRESHOLDS_NOTE, /working values, not agreed policy/);
+});
+
+test("sync numbers and chips come from the summary; chip counts go when another filter narrows the list", () => {
+  const summary = {devices: 32, healthy: 18, behind: 4, failing: 5, silent: 5, pending: 293, failed: 11, versions: []};
+  assert.deepEqual(syncKpis(summary).map(k => [k.label, k.value]), [["Devices", "32"], ["Failing", "5"], ["Silent", "5"], ["Behind", "4"], ["Unsent changes", "293"], ["Changes given up", "11"]]);
+  const none = syncKpis({devices: 0, healthy: 0, behind: 0, failing: 0, silent: 0, pending: 0, failed: 0, versions: []});
+  assert.equal(none[0].sub, "none has reported yet");
+  assert.ok(none.every(k => k.tone === "idle"));
+  assert.deepEqual(deviceStateChips(summary, EMPTY_DEVICE_FILTER).map(c => [c.id, c.n]), [["", 32], ["FAILING", 5], ["SILENT", 5], ["BEHIND", 4], ["HEALTHY", 18]]);
+  assert.ok(deviceStateChips(summary, {...EMPTY_DEVICE_FILTER, clinicId: "c-1"}).every(c => c.n === undefined));
+  assert.ok(deviceStateChips(summary, {...EMPTY_DEVICE_FILTER, appVersion: "5.2.1"}).every(c => c.n === undefined));
+  assert.ok(deviceStateChips(null, EMPTY_DEVICE_FILTER).every(c => c.n === undefined), "no summary, no counts");
+  assert.equal(deviceStateChips(summary, {...EMPTY_DEVICE_FILTER, state: "FAILING"})[0].n, 32, "the state chip itself does not hide the totals");
+});
+
+test("versions in use: one choice per version, and shares of the devices listed", () => {
+  const versions = [{platform: "windows", version: "5.2.1", devices: 6}, {platform: "android", version: "5.2.1", devices: 2}, {platform: "windows", version: "5.10.0", devices: 2}, {platform: "windows", version: "5.9.0", devices: 10}];
+  assert.deepEqual(versionChoices(versions), ["5.10.0", "5.9.0", "5.2.1"]);
+  assert.deepEqual(versionShares(versions).map(v => [v.platform, v.version, v.devices, v.share]), [["windows", "5.9.0", 10, 50], ["windows", "5.2.1", 6, 30], ["android", "5.2.1", 2, 10], ["windows", "5.10.0", 2, 10]]);
+  assert.deepEqual(versionShares([]), []);
+  assert.equal(versionShares([{platform: "windows", version: "1", devices: 0}])[0].share, 0);
+});
+
+test("a version devices report is tagged only on an exact match with the feed", () => {
+  const channels = [
+    {platform: "Windows", channel: "stable", latest: {version: "5.2.1"}, revoked: [{version: "5.1.3"}]},
+    {platform: "windows", channel: "beta", latest: {version: "5.3.0-beta.2"}, revoked: []},
+    {platform: "android", channel: "stable", latest: null, revoked: []},
+  ];
+  assert.deepEqual(versionTag(channels, {platform: "windows", version: "5.2.1"}), {label: "Latest on stable", tone: "ok"});
+  assert.deepEqual(versionTag(channels, {platform: "windows", version: "5.1.3"}), {label: "Revoked on stable", tone: "crit"});
+  assert.equal(versionTag(channels, {platform: "android", version: "5.2.1"}), null, "the same version on another platform is not a match");
+  assert.equal(versionTag(channels, {platform: "windows", version: "5.2.0"}), null, "an older version gets no tag: Fleet does not compare versions");
+  assert.equal(versionTag([], {platform: "windows", version: "5.2.1"}), null);
+});
+
+test("server queues: a dead-letter message marks the row; nothing is summed when the queues were not read", () => {
+  assert.deepEqual([queueRowTone({deadLetter: 2}), queueRowTone({deadLetter: 0})], ["crit", null]);
+  assert.equal(queuesCaption({available: true, queues: [{waiting: 37, deadLetter: 2}, {waiting: 3, deadLetter: 0}]}), "2 queues · 40 waiting · 2 dead letter");
+  assert.equal(queuesCaption({available: true, queues: [{waiting: 0, deadLetter: 0}]}), "1 queue · 0 waiting · 0 dead letter");
+  assert.equal(queuesCaption({available: false, queues: []}), "");
+});
+
+test("security events: severities, the filter in the API's terms, and counts from the summary", () => {
+  assert.deepEqual(["INFO", "WARN", "ERROR"].map(s => severityOf(s).label), ["Info", "Warning", "Error"]);
+  assert.deepEqual(severityOf("CRITICAL"), {label: "CRITICAL", tone: "idle"});
+  assert.deepEqual([{severity: "ERROR"}, {severity: "WARN"}, {severity: "INFO"}].map(eventRowTone), ["crit", "warn", null]);
+  assert.equal(hasEventFilter(EMPTY_EVENT_FILTER), false);
+  assert.equal(hasEventFilter({...EMPTY_EVENT_FILTER, eventType: "  "}), false);
+  assert.equal(hasEventFilter({...EMPTY_EVENT_FILTER, severity: "WARN"}), true);
+  assert.deepEqual(toEventFilter("org-1", EMPTY_EVENT_FILTER), {organizationId: "org-1", eventType: "", severity: "", from: "", to: ""});
+  const ranged = toEventFilter("o", {...EMPTY_EVENT_FILTER, eventType: "ROLE_CHANGED", fromDay: "2026-12-01", toDay: "2026-12-01"});
+  assert.equal(ranged.eventType, "ROLE_CHANGED");
+  assert.ok(Date.parse(ranged.to) - Date.parse(ranged.from) > 86399_000, "one day chosen covers the whole day");
+  const summary = {last24h: 14, warnings24h: 9, byType: [{type: "B", count: 4}, {type: "A", count: 4}, {type: "C", count: 8}]};
+  assert.deepEqual(securityKpis(summary).map(k => [k.label, k.value]), [["Events in 24 hours", "14"], ["Warnings in 24 hours", "9"], ["Kinds of event", "3"]]);
+  assert.deepEqual(typeShares(summary.byType).map(t => [t.type, t.share]), [["C", 100], ["A", 50], ["B", 50]]);
+  assert.deepEqual(typeShares([]), []);
+});
+
+test("fleet overview: which organizations need a look, from the API's counts alone", () => {
+  const org = more => ({devices: 3, failing: 0, silent: 0, pending: 0, failed: 0, warnings: 0, ...more});
+  assert.deepEqual(lookReasons(org({})), []);
+  assert.deepEqual(lookReasons(org({failing: 1, failed: 3, silent: 2, warnings: 1})), ["1 device failing", "3 changes given up", "2 devices silent", "1 security warning in 24 hours"]);
+  assert.equal(needsALook(org({pending: 500})), false, "unsent changes alone are normal work, not a reason");
+  assert.deepEqual([org({failing: 1}), org({failed: 1}), org({silent: 1}), org({warnings: 2}), org({})].map(overviewRowTone), ["crit", "crit", "warn", "warn", null]);
+  const orgs = [org({failing: 1}), org({}), org({devices: 0})];
+  assert.deepEqual(overviewChips(orgs).map(c => [c.id, c.n]), [["all", 3], ["look", 1], ["nodevices", 1]]);
+  assert.deepEqual([filterOverview(orgs, "all").length, filterOverview(orgs, "look").length, filterOverview(orgs, "nodevices").length], [3, 1, 1]);
+});
+
+test("fleet overview: dead-letter messages read as unknown when the queues could not be read, never as zero", () => {
+  const totals = {organizations: 3, clinics: 5, staff: 43, devices: 32, failing: 5, silent: 5, pending: 293, failed: 11, jobs: 6, unhealthyJobs: 4, warnings: 9};
+  const kpi = (page, label) => overviewKpis(page).find(k => k.label === label);
+  assert.deepEqual(overviewKpis({totals, deadLetters: 2}).map(k => [k.label, k.value]), [
+    ["Organizations", "3"], ["Devices", "32"], ["Unsent changes", "293"], ["Changes given up", "11"], ["Unhealthy jobs", "4"], ["Security warnings", "9"], ["Dead-letter messages", "2"],
+  ]);
+  assert.equal(kpi({totals, deadLetters: 2}, "Dead-letter messages").tone, "crit");
+  assert.deepEqual([kpi({totals, deadLetters: 0}, "Dead-letter messages").value, kpi({totals, deadLetters: 0}, "Dead-letter messages").tone], ["0", "idle"]);
+  const unknown = kpi({totals, deadLetters: null}, "Dead-letter messages");
+  assert.deepEqual([unknown.value, unknown.sub, unknown.tone], ["Unknown", "the queues could not be read", "warn"]);
+  assert.equal(kpi({totals, deadLetters: 2}, "Organizations").sub, "5 clinics · 43 staff");
 });
