@@ -351,13 +351,17 @@ type FleetQueues {
 }
 
 enum FleetJobState {
+  """The last run succeeded and the next is not overdue."""
   OK
+  """A run has started and is inside twice its time limit."""
   RUNNING
+  """The last run failed and the next is not overdue."""
   FAILED
   """No run started in twice the job's interval."""
   LATE
   """Still marked running long after its time limit."""
   STUCK
+  """No run is on record. Counted as unhealthy: a job that never starts looks the same."""
   NEVER_RAN
 }
 
@@ -440,7 +444,9 @@ type FleetSecurityTypeCount {
 type FleetSecuritySummary {
   organizationId: ID!
   last24h: Int!
+  """Events of severity WARN or ERROR."""
   warningsLast24h: Int!
+  """The last 24 hours, most frequent first."""
   byType: [FleetSecurityTypeCount!]!
 }
 
@@ -491,12 +497,16 @@ type Query {
   appReleases: FleetAppReleases!
   overview: FleetOverview!
   syncSummary(organizationId: ID!): FleetSyncSummary!
+  """Most recent report first."""
   devices(filter: FleetDeviceFilter!, page: FleetPageInput): FleetDevicePage!
+  """Oldest first failure first: the change that has been stuck longest leads."""
   syncFailures(organizationId: ID!, page: FleetPageInput): FleetSyncFailurePage!
   queues: FleetQueues!
   jobs: [FleetJob!]!
+  """Most recent start first."""
   jobRuns(filter: FleetJobRunFilter, page: FleetPageInput): FleetJobRunPage!
   securitySummary(organizationId: ID!): FleetSecuritySummary!
+  """Most recent first."""
   securityEvents(filter: FleetSecurityEventFilter!, page: FleetPageInput): FleetSecurityEventPage!
 }
 
