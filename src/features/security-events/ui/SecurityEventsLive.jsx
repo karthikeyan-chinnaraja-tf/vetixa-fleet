@@ -56,7 +56,7 @@ function ByType({summary, active, onPick}) {
   const rows = typeShares(summary.byType);
   return (
     <Card>
-      <CardHead icon="list" title="By type" caption="From the API's summary · choose one to filter the list"/>
+      <CardHead icon="list" title="By type" caption="Last 24 hours · choose one to filter the list"/>
       {rows.length === 0 && <div style={{padding: "8px 12px", fontSize: 12, color: C.muted}}>The summary has no events.</div>}
       <div style={{padding: rows.length ? "4px 0 6px" : 0}}>
         {rows.map(t => {

@@ -93,7 +93,7 @@ Security events
 - **One sentence at the top** says the page lists what the clinic API refused or flagged, and that failed sign-ins, lockouts and sign-in locations are kept by the sign-in service.
 - **The type filter is a text box.** The contract has event types as free text with no list, so the type is typed as the API names it, or picked from the "By type" card, which lists the types in the API's summary. The API's types today are `CLINIC_ACCESS_DENIED`, `PERMISSION_DENIED`, `INACTIVE_ACCOUNT`, `MEMBER_ROLES_CHANGED`, `NEW_DEVICE` and `AUDIT_PIPELINE_FAILURE`; some names in the fixtures differ.
 - **Severity** reads Info, Warning or Error. A value Fleet does not know is shown as sent. Errors get the red mark and warnings the terracotta one.
-- **"By type" does not say what period it covers**, because the contract does not say.
+- **"By type" covers the last 24 hours**, as the contract says, and the card says so.
 - **The date range is whole days in the viewer's time zone**, as on Audit and access.
 
 App releases and organization detail
