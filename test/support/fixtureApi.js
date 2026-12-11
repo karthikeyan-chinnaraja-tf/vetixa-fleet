@@ -2,11 +2,12 @@
 // against the SDL, so a query the real API would refuse fails here too.
 //   createFixtureApi(sdlText, options) -> {fetch, calls, fixtures}
 //   options.fail        "graphql" answers every data query with an INTERNAL error; "network" rejects the request
+//   options.failOnly    a list of query names that answer with an INTERNAL error while the others still work
 //   options.meError     a code (UNAUTHENTICATED, FORBIDDEN) the me query answers with
-//   options.empty       no organizations, nobody on the team, release feed unavailable
+//   options.empty       no organizations, nobody on the team, no jobs, release feed and queues unavailable
 //   options.config      what config.json answers; null means there is no config.json
 import {parseSchema, execute} from "./miniGraphql.js";
-import {makeFixtures} from "../fixtures/fleetFixtures.js";
+import {makeFixtures, summaryFor} from "../fixtures/fleetFixtures.js";
 
 export const LOCAL_CONFIG = {
   stage: "dev",
@@ -40,8 +41,13 @@ function resolversFor(fx, options) {
     if (options.meError) throw refuse(options.meError, options.meError === "FORBIDDEN" ? "This account is disabled" : "No Fleet account for this sign-in");
     return fx.me;
   };
+  const failing = (name, fn) => args => {
+    if (options.failOnly && options.failOnly.includes(name)) throw refuse("INTERNAL", `The fixture API was told to fail ${name}`);
+    return fn(args);
+  };
+  const each = map => Object.fromEntries(Object.entries(map).map(([name, fn]) => [name, failing(name, fn)]));
   return {
-    Query: {
+    Query: each({
       me,
       team: guard(() => fx.team),
       organizations: guard(() => fx.organizations),
@@ -63,7 +69,26 @@ function resolversFor(fx, options) {
       activity: guard(({page}) => paged(fx.activity, page)),
       referenceData: guard(({organizationId}) => { org(organizationId); return fx.referenceData[organizationId] || fx.emptyReferenceData; }),
       appReleases: guard(() => fx.appReleases),
-    },
+      overview: guard(() => fx.overview),
+      syncSummary: guard(({organizationId}) => { org(organizationId); return summaryFor(organizationId, fx.devices[organizationId]); }),
+      devices: guard(({filter, page}) => {
+        org(filter.organizationId);
+        const rows = (fx.devices[filter.organizationId] || []).filter(d =>
+          (!filter.clinicId || d.clinicId === filter.clinicId) && (!filter.state || d.state === filter.state) && (!filter.appVersion || d.appVersion === filter.appVersion));
+        return paged(rows, page);
+      }),
+      syncFailures: guard(({organizationId, page}) => { org(organizationId); return paged(fx.syncFailures[organizationId] || [], page); }),
+      queues: guard(() => fx.queues),
+      jobs: guard(() => fx.jobs),
+      jobRuns: guard(({filter, page}) => paged(fx.jobRuns.filter(r => !filter || ((!filter.jobName || r.jobName === filter.jobName) && (!filter.status || r.status === filter.status))), page)),
+      securitySummary: guard(({organizationId}) => { org(organizationId); return fx.securitySummary[organizationId] || {organizationId, last24h: 0, warningsLast24h: 0, byType: []}; }),
+      securityEvents: guard(({filter, page}) => {
+        org(filter.organizationId);
+        const rows = (fx.securityEvents[filter.organizationId] || []).filter(e =>
+          (!filter.eventType || e.eventType === filter.eventType) && (!filter.severity || e.severity === filter.severity) && inRange(e.occurredAt, filter.from, filter.to));
+        return paged(rows, page);
+      }),
+    }),
     Mutation: {
       savePreferences: guard(({preferences}) => { fx.me = {...fx.me, preferences}; return fx.me; }),
     },
