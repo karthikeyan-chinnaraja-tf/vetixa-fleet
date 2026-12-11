@@ -1,6 +1,6 @@
 # Vetixa - Fleet
 
-Fleet is the internal console the Vetixa team uses to set up, maintain and monitor clinic organizations. React 18, bundled with esbuild. It began as a design prototype; six screens now read the Fleet admin API in `petcare-backend`, and every other screen still shows sample data and says so. Read `README.md` for the layout, the routes and the two modes, and `docs/DECISIONS.md` for what is decided and what is assumed.
+Fleet is the internal console the Vetixa team uses to set up, maintain and monitor clinic organizations. React 18, bundled with esbuild. It began as a design prototype; ten screens now read the Fleet admin API in `petcare-backend`, and every other screen still shows sample data and says so. Read `README.md` for the layout, the routes and the two modes, and `docs/DECISIONS.md` for what is decided and what is assumed.
 
 ## Commands
 

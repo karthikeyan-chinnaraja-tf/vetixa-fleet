@@ -54,7 +54,7 @@ Six screens now read the Fleet admin API: Organizations, Organization (header, o
 
 ## Phase 2: telemetry on the admin API (11 Dec 2026)
 
-Four more screens read the Fleet admin API: Fleet overview, Sync and queues, Scheduled jobs and Security events. App releases gains the devices on each version, and an organization's Devices and sync tab is real. That makes ten wired screens. The screens were built and checked against fixtures shaped like the contract (`fleet.schema.gql`), not against the running resolvers, so the first run against the real API is still to do. The points below change what a person sees and are assumptions until the team confirms them.
+Four more screens read the Fleet admin API: Fleet overview, Sync and queues, Scheduled jobs and Security events. App releases gains the devices on each version, and an organization's Devices and sync tab is real. That makes ten wired screens. The screens were built against fixtures shaped like the contract (`fleet.schema.gql`) and then run in a browser against the local admin API with real rows. They have not run against a deployed stage. The points below change what a person sees and are assumptions until the team confirms them.
 
 What api mode shows and leaves out
 
@@ -91,7 +91,7 @@ Scheduled jobs
 Security events
 
 - **One sentence at the top** says the page lists what the clinic API refused or flagged, and that failed sign-ins, lockouts and sign-in locations are kept by the sign-in service.
-- **The type filter is a text box.** The contract has event types as free text with no list, so the type is typed as the API names it, or picked from the "By type" card, which lists the types in the API's summary. The type names in the fixtures are guesses.
+- **The type filter is a text box.** The contract has event types as free text with no list, so the type is typed as the API names it, or picked from the "By type" card, which lists the types in the API's summary. The API's types today are `CLINIC_ACCESS_DENIED`, `PERMISSION_DENIED`, `INACTIVE_ACCOUNT`, `MEMBER_ROLES_CHANGED`, `NEW_DEVICE` and `AUDIT_PIPELINE_FAILURE`; some names in the fixtures differ.
 - **Severity** reads Info, Warning or Error. A value Fleet does not know is shown as sent. Errors get the red mark and warnings the terracotta one.
 - **"By type" does not say what period it covers**, because the contract does not say.
 - **The date range is whole days in the viewer's time zone**, as on Audit and access.

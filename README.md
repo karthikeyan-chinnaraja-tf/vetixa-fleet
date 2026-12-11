@@ -203,7 +203,7 @@ There are no new dependencies, runtime or development.
 
 ## What the backend has to provide
 
-Phase 1 exists: a separate admin API with `me`, `team`, `organizations`, `organization`, `auditEvents`, `dataAccessEvents`, `activity`, `referenceData`, `appReleases` and `savePreferences`. Phase 2 adds nine queries to the contract: `overview`, `syncSummary`, `devices`, `syncFailures`, `queues`, `jobs`, `jobRuns`, `securitySummary` and `securityEvents`. The console's phase 2 screens were built and checked against fixtures shaped like that contract, not yet against the running resolvers. The list below is the design's full wish list, written before the pricing and deferral decisions; read it with `docs/DECISIONS.md`.
+Phase 1 exists: a separate admin API with `me`, `team`, `organizations`, `organization`, `auditEvents`, `dataAccessEvents`, `activity`, `referenceData`, `appReleases` and `savePreferences`. Phase 2 adds nine queries to the contract: `overview`, `syncSummary`, `devices`, `syncFailures`, `queues`, `jobs`, `jobRuns`, `securitySummary` and `securityEvents`. The console's phase 2 screens are checked two ways: `npm run check` against fixtures shaped like that contract, and a browser run against the local admin API (`petcare-backend`, `npm run local:fleet`). Neither has run against a deployed stage. The list below is the design's full wish list, written before the pricing and deferral decisions; read it with `docs/DECISIONS.md`.
 
 - Tenant catalog in a shared `platform` schema: orgs, schema name and version, database, plan, status, go-live gates.
 - User directory in `platform`: Cognito identity to org memberships.
