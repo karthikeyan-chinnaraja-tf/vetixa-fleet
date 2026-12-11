@@ -3,6 +3,7 @@
 // Used by Organization detail and by Audit and access.
 import {adminApi, isSampleMode} from "./adminApi.js";
 import {SAMPLE_AUDIT_EVENTS, SAMPLE_DATA_ACCESS} from "./sampleAudit.js";
+import {cleanFilter, pageInput, toPage} from "./paging.js";
 
 export const AUDIT_EVENTS_QUERY = `query FleetAuditEvents($filter: FleetAuditFilter!, $page: FleetPageInput) {
   auditEvents(filter: $filter, page: $page) {
@@ -18,15 +19,6 @@ export const DATA_ACCESS_QUERY = `query FleetDataAccessEvents($filter: FleetData
   }
 }`;
 
-// Only the keys the viewer set go to the API: an empty string is not a filter.
-export function cleanFilter(filter, allowed) {
-  const out = {};
-  for (const key of allowed) {
-    const v = filter[key];
-    if (v === true || v === false || (typeof v === "string" && v.trim() !== "")) out[key] = typeof v === "string" ? v.trim() : v;
-  }
-  return out;
-}
 const AUDIT_KEYS = ["organizationId", "clinicId", "action", "entityTable", "success", "from", "to"];
 const ACCESS_KEYS = ["organizationId", "clinicId", "entityType", "from", "to"];
 
@@ -39,9 +31,6 @@ export const mapDataAccessEvent = e => ({
   id: e.id, occurredAt: e.occurredAt, clinic: e.clinicName || "", actor: e.actorName || "",
   entity: e.entityType, access: e.accessType || "", purpose: e.purpose || "", ok: e.success, requestId: e.requestId || "",
 });
-
-const toPage = (page, map) => ({items: page.items.map(map), nextCursor: page.nextCursor || null});
-const pageInput = (cursor, limit) => (cursor ? {limit, cursor} : {limit});
 
 export async function loadAuditEvents(filter, cursor, limit = 50) {
   if (isSampleMode()) return toPage({items: SAMPLE_AUDIT_EVENTS, nextCursor: null}, mapAuditEvent);

@@ -20,3 +20,12 @@ export function mapOrganization(o) {
 }
 
 export const loadOrganizations = async () => (await adminApi.query(ORGANIZATIONS_QUERY)).organizations.map(mapOrganization);
+
+// The short list for an organization picker, and one organization's clinics for a clinic picker.
+export const ORGANIZATION_CHOICES_QUERY = "query FleetOrganizationChoices { organizations { id code name } }";
+export const ORGANIZATION_CLINICS_QUERY = "query FleetOrganizationClinics($id: ID!) { organization(id: $id) { clinics { id name } } }";
+
+export const mapOrganizationChoice = o => ({id: o.id, name: o.name, code: o.code, slug: orgSlug(o)});
+export const loadOrganizationChoices = async () => (await adminApi.query(ORGANIZATION_CHOICES_QUERY)).organizations.map(mapOrganizationChoice);
+export const loadOrganizationClinics = async organizationId =>
+  (await adminApi.query(ORGANIZATION_CLINICS_QUERY, {id: organizationId})).organization.clinics.map(c => ({id: c.id, name: c.name}));

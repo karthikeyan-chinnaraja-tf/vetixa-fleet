@@ -2,7 +2,7 @@
 import React from "react";
 import {FONT_SANS, FONT_MONO} from "./designSystem.jsx";
 import {C, Mono} from "./opsBits.jsx";
-import {Card, FI, Dot} from "./fleetBits.jsx";
+import {Card, CardHead, FI, Dot} from "./fleetBits.jsx";
 import {btnSm} from "./patterns.jsx";
 
 // A button that cannot be used yet. Spread it after the button's own style. It is not dimmed with opacity,
@@ -97,6 +97,16 @@ export function LaterPhase({icon = "clock", title, children, needs}) {
   );
 }
 
+// On a real page: what it leaves out because the admin API does not have it, and where that lives instead.
+export function Elsewhere({title = "Not on this page", children}) {
+  return (
+    <Card>
+      <CardHead icon="external" title={title} caption="What the admin API does not have"/>
+      <div style={{padding: "8px 12px 10px", fontSize: 11.5, color: C.inkSoft, lineHeight: 1.5}}>{children}</div>
+    </Card>
+  );
+}
+
 export function NotMeasured({children = "Not measured yet"}) {
   return <span style={{fontSize: 11, color: C.muted}}>{children}</span>;
 }
@@ -116,6 +126,18 @@ export function SelectField({id, label, value, options, onChange}) {
         {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
     </label>
+  );
+}
+
+// The organization a per-organization page is showing, with room beside it for a line about that organization.
+export function OrgPickerBar({id, orgs, value, onChange, children}) {
+  return (
+    <Card pad="7px 12px">
+      <div style={{display: "flex", alignItems: "center", gap: "6px 14px", flexWrap: "wrap", fontSize: 11.5, color: C.inkSoft}}>
+        <SelectField id={id} label="Organization" value={value} onChange={onChange} options={orgs.map(o => ({value: o.id, label: o.name}))}/>
+        {children}
+      </div>
+    </Card>
   );
 }
 
