@@ -1,6 +1,7 @@
-// useOverview.js — the page's use case: everything the screen needs, in one call.
+// useOverview.js — the page's use case: the fleet's counts and where their load stands.
+import {useRemote} from "../../../shared/application/useRemote.js";
 import {overviewRepository} from "../infrastructure/overview.repository.js";
 
 export function useOverview() {
-  return overviewRepository.load();
+  return useRemote(() => overviewRepository.load(), []);
 }
