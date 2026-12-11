@@ -1,32 +1,37 @@
-// security-events.repository.js — mock adapter. Real rows come from each org's security_events table and Cognito.
-import {withOrg} from "../../../shared/infrastructure/orgLookup.js";
+// security-events.repository.js — what the clinic API refused or flagged in one organization.
+// The admin API in api mode; security-events.sample.js in sample mode.
+import {adminApi, isSampleMode} from "../../../shared/infrastructure/adminApi.js";
+import {loadOrganizationChoices} from "../../../shared/infrastructure/organizationsDirectory.js";
+import {cleanFilter, pageInput, toPage} from "../../../shared/infrastructure/paging.js";
+import {sampleSecurityEvents} from "./security-events.sample.js";
 
-const EVENTS = [
-  {id: "se-9041", t: "09:12", code: "RA", user: "t.bhatt@ridgeline…", kind: "new_place", detail: "Signed in from Dubai. Every earlier sign-in was from Coimbatore.", where: "Windows · new device"},
-  {id: "se-9040", t: "08:47", code: "IA", user: "frontdesk@ironwood…", kind: "lockout", detail: "10 wrong passwords in 6 minutes. Locked until the password is reset.", where: "Windows · Front desk"},
-  {id: "se-9038", t: "08:20", code: "MV", user: "asha@maplevet…", kind: "role_change", detail: "MANAGER to CLINIC_ADMIN, by the owner.", where: "Maple Central", reviewed: true},
-  {id: "se-9036", t: "07:55", code: "CP", user: "l.fernandes@cedar…", kind: "role_change", detail: "TECHNICIAN to CLINIC_ADMIN, by a clinic admin, not the owner.", where: "Cedar & Paw"},
-  {id: "se-9031", t: "07:10", code: "HP", user: "kiran@harborview…", kind: "new_device", detail: "First sign-in on an Android tablet.", where: "Android 15"},
-  {id: "se-9027", t: "06:42", code: "NW", user: "reception@northwind…", kind: "failed_signin", detail: "5 wrong passwords, then a correct one.", where: "Windows · Reception PC"},
-  {id: "se-9020", t: "Yesterday", code: "SA", user: "p.varma@sunrise…", kind: "wipe", detail: "5 failed biometric checks. Tokens wiped; signed in again with a password.", where: "iPadOS 18"},
-];
+export const SECURITY_SUMMARY_QUERY = `query FleetSecuritySummary($id: ID!) {
+  securitySummary(organizationId: $id) { organizationId last24h warningsLast24h byType { eventType count } }
+}`;
+export const SECURITY_EVENTS_QUERY = `query FleetSecurityEvents($filter: FleetSecurityEventFilter!, $page: FleetPageInput) {
+  securityEvents(filter: $filter, page: $page) {
+    items { id occurredAt eventType severity userName clinicId clinicName summary }
+    nextCursor
+  }
+}`;
 
-const BY_ORG = [
-  {code: "IA", n: 64}, {code: "RA", n: 41}, {code: "NW", n: 33}, {code: "HP", n: 28}, {code: "CP", n: 19},
-];
+export const mapSecuritySummary = s => ({
+  organizationId: s.organizationId, last24h: s.last24h, warnings24h: s.warningsLast24h,
+  byType: s.byType.map(t => ({type: t.eventType, count: t.count})),
+});
 
-const THRESHOLDS = [
-  ["5 wrong passwords", "locked for 15 min"], ["10 wrong passwords", "locked until reset"],
-  ["New device", "email to the user"], ["New country", "flag for review"], ["Made an admin", "email to the owner"],
-];
+export const mapSecurityEvent = e => ({
+  id: e.id, occurredAt: e.occurredAt, type: e.eventType, severity: e.severity, user: e.userName || "", clinic: e.clinicName || "", summary: e.summary,
+});
 
-const SE_KPIS = [
-  {label: "Need review", value: "3", sub: "1 lockout · 1 location · 1 role change", tone: "crit", pulse: true},
-  {label: "Failed sign-ins 24h", value: "212", sub: "in 9 orgs · usual range", tone: "idle"},
-  {label: "Lockouts 24h", value: "4", sub: "3 cleared by a reset", tone: "warn"},
-  {label: "New devices 24h", value: "9", sub: "all confirmed by email", tone: "idle"},
-];
+const EVENT_KEYS = ["organizationId", "eventType", "severity", "from", "to"];
 
 export const securityEventsRepository = {
-  load: () => ({EVENTS: EVENTS.map(withOrg), BY_ORG: BY_ORG.map(withOrg), THRESHOLDS, SE_KPIS}),
+  // In api mode the page starts from the organizations to pick from; the events are per organization.
+  load: async () => (isSampleMode() ? sampleSecurityEvents() : {source: "api", orgs: await loadOrganizationChoices()}),
+  summary: async organizationId => mapSecuritySummary((await adminApi.query(SECURITY_SUMMARY_QUERY, {id: organizationId})).securitySummary),
+  events: async (filter, cursor, limit = 25) => {
+    const data = await adminApi.query(SECURITY_EVENTS_QUERY, {filter: cleanFilter(filter, EVENT_KEYS), page: pageInput(cursor, limit)});
+    return toPage(data.securityEvents, mapSecurityEvent);
+  },
 };
