@@ -37,7 +37,7 @@ type FleetMe {
   email: String!
   displayName: String!
   role: FleetRole!
-  """Backend stage this Fleet talks to: dev, qa or prod."""
+  """Backend stage this Fleet talks to: dev, qa or prod, or local on a developer machine."""
   stage: String!
   """Per-person console settings. The server stores it and does not read it."""
   preferences: AWSJSON
@@ -249,6 +249,236 @@ type FleetAppReleases {
   channels: [FleetAppReleaseChannel!]!
 }
 
+"""
+How a device looks from its last report. FAILING: it holds changes it has stopped retrying.
+SILENT: no report for three days. BEHIND: unsent changes and no successful push for an hour.
+The thresholds are working values, not agreed policy.
+"""
+enum FleetDeviceState {
+  HEALTHY
+  BEHIND
+  FAILING
+  SILENT
+}
+
+type FleetDevice {
+  id: ID!
+  deviceName: String
+  platform: String!
+  osVersion: String
+  appVersion: String!
+  userName: String
+  clinicId: ID
+  clinicName: String
+  state: FleetDeviceState!
+  pendingChanges: Int!
+  failedChanges: Int!
+  lastPullAt: AWSDateTime
+  lastPushAt: AWSDateTime
+  lastErrorCode: String
+  lastErrorAt: AWSDateTime
+  firstSeenAt: AWSDateTime!
+  lastSeenAt: AWSDateTime!
+}
+
+input FleetDeviceFilter {
+  organizationId: ID!
+  clinicId: ID
+  state: FleetDeviceState
+  appVersion: String
+}
+
+type FleetDevicePage {
+  items: [FleetDevice!]!
+  nextCursor: String
+}
+
+type FleetVersionCount {
+  platform: String!
+  appVersion: String!
+  deviceCount: Int!
+}
+
+type FleetSyncSummary {
+  organizationId: ID!
+  deviceCount: Int!
+  healthyCount: Int!
+  behindCount: Int!
+  failingCount: Int!
+  silentCount: Int!
+  pendingChanges: Int!
+  failedChanges: Int!
+  lastHeartbeatAt: AWSDateTime
+  versions: [FleetVersionCount!]!
+}
+
+"""A change a device gave up on: what kind, why and for how long. Never which record or its values."""
+type FleetSyncFailure {
+  id: ID!
+  deviceId: ID!
+  deviceName: String
+  clinicName: String
+  userName: String
+  entityType: String!
+  operation: String!
+  errorCode: String!
+  attempts: Int!
+  firstFailedAt: AWSDateTime!
+  lastFailedAt: AWSDateTime!
+}
+
+type FleetSyncFailurePage {
+  items: [FleetSyncFailure!]!
+  nextCursor: String
+}
+
+type FleetQueue {
+  name: String!
+  """Waiting to be picked up."""
+  waiting: Int!
+  """Picked up and not yet finished."""
+  inFlight: Int!
+  delayed: Int!
+  """Messages that failed every retry. Anything above zero needs a person."""
+  deadLetter: Int!
+}
+
+type FleetQueues {
+  available: Boolean!
+  unavailableReason: String
+  checkedAt: AWSDateTime
+  queues: [FleetQueue!]!
+}
+
+enum FleetJobState {
+  OK
+  RUNNING
+  FAILED
+  """No run started in twice the job's interval."""
+  LATE
+  """Still marked running long after its time limit."""
+  STUCK
+  NEVER_RAN
+}
+
+enum FleetJobRunStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+type FleetJobRun {
+  id: ID!
+  jobName: String!
+  status: FleetJobRunStatus!
+  startedAt: AWSDateTime!
+  finishedAt: AWSDateTime
+  durationMs: Int
+  recordsProcessed: Int
+  recordsFailed: Int
+  """The error's kind and the database's own message. Never the statement or its values."""
+  errorMessage: String
+}
+
+type FleetJob {
+  name: String!
+  """The schedule as deployed, e.g. rate(1 hour) or cron(30 0 * * ? *). Cron times are UTC."""
+  schedule: String!
+  intervalSeconds: Int
+  state: FleetJobState!
+  lastRun: FleetJobRun
+  lastSuccessAt: AWSDateTime
+  runsLast24h: Int!
+  failuresLast24h: Int!
+}
+
+input FleetJobRunFilter {
+  jobName: String
+  status: FleetJobRunStatus
+}
+
+type FleetJobRunPage {
+  items: [FleetJobRun!]!
+  nextCursor: String
+}
+
+input FleetSecurityEventFilter {
+  organizationId: ID!
+  eventType: String
+  severity: String
+  from: AWSDateTime
+  to: AWSDateTime
+}
+
+"""
+Something the clinic API refused or flagged. Sign-in failures and lockouts are not here: the
+sign-in service keeps those.
+"""
+type FleetSecurityEvent {
+  id: ID!
+  occurredAt: AWSDateTime!
+  eventType: String!
+  """INFO, WARN or ERROR."""
+  severity: String!
+  userName: String
+  clinicId: ID
+  clinicName: String
+  """One sentence built by the server from the event's known fields."""
+  summary: String!
+}
+
+type FleetSecurityEventPage {
+  items: [FleetSecurityEvent!]!
+  nextCursor: String
+}
+
+type FleetSecurityTypeCount {
+  eventType: String!
+  count: Int!
+}
+
+type FleetSecuritySummary {
+  organizationId: ID!
+  last24h: Int!
+  warningsLast24h: Int!
+  byType: [FleetSecurityTypeCount!]!
+}
+
+type FleetOverviewOrganization {
+  id: ID!
+  name: String!
+  code: String!
+  clinicCount: Int!
+  staffCount: Int!
+  deviceCount: Int!
+  failingDeviceCount: Int!
+  silentDeviceCount: Int!
+  pendingChanges: Int!
+  failedChanges: Int!
+  securityWarningsLast24h: Int!
+  lastActivityAt: AWSDateTime
+}
+
+type FleetOverview {
+  generatedAt: AWSDateTime!
+  organizationCount: Int!
+  clinicCount: Int!
+  staffCount: Int!
+  deviceCount: Int!
+  failingDeviceCount: Int!
+  silentDeviceCount: Int!
+  pendingChanges: Int!
+  failedChanges: Int!
+  jobCount: Int!
+  """Jobs whose state is FAILED, LATE, STUCK or NEVER_RAN."""
+  unhealthyJobCount: Int!
+  securityWarningsLast24h: Int!
+  """Null when the queues could not be read."""
+  deadLetterMessages: Int
+  versions: [FleetVersionCount!]!
+  organizations: [FleetOverviewOrganization!]!
+}
+
 type Query {
   me: FleetMe!
   team: [FleetStaffMember!]!
@@ -259,6 +489,15 @@ type Query {
   activity(page: FleetPageInput): FleetActivityPage!
   referenceData(organizationId: ID!): FleetReferenceData!
   appReleases: FleetAppReleases!
+  overview: FleetOverview!
+  syncSummary(organizationId: ID!): FleetSyncSummary!
+  devices(filter: FleetDeviceFilter!, page: FleetPageInput): FleetDevicePage!
+  syncFailures(organizationId: ID!, page: FleetPageInput): FleetSyncFailurePage!
+  queues: FleetQueues!
+  jobs: [FleetJob!]!
+  jobRuns(filter: FleetJobRunFilter, page: FleetPageInput): FleetJobRunPage!
+  securitySummary(organizationId: ID!): FleetSecuritySummary!
+  securityEvents(filter: FleetSecurityEventFilter!, page: FleetPageInput): FleetSecurityEventPage!
 }
 
 type Mutation {
