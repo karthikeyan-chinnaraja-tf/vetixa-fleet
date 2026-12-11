@@ -43,7 +43,7 @@ Six screens now read the Fleet admin API: Organizations, Organization (header, o
 - **No refresh token.** Only the access token is kept, in `sessionStorage`. When it expires the person signs in again. Assumption: acceptable for an internal console; revisit if sessions feel short.
 - **Cognito sign-in is unverified.** Written and unit-tested, never run against a real user pool.
 - **Organization address.** `#org-<code>`, the organization's `code` in lower case with only letters and digits, found again from the `organizations` list. If a code has no such characters the id without hyphens is used. Assumption: codes stay unique after that reduction.
-- **Api mode opens on Organizations.** Fleet overview is still sample data, so it is not the first thing a signed-in person sees.
+- **Api mode opens on Organizations.** Fleet overview is still sample data, so it is not the first thing a signed-in person sees. (Changed in phase 2: api mode opens on Fleet overview again.)
 - **Organization tabs with no API** (devices and sync, subscription, configuration, flags, usage) show an "Arrives in a later phase" card in api mode, not sample data, so nothing sample sits under a real organization's name.
 - **Organization avatar colour** is picked from the code, since the API has none. The same organization gets the same colour everywhere.
 - **Reference data is per organization.** The API counts rows in one organization's schema, so the page has an organization picker and defaults to the first.
@@ -51,6 +51,61 @@ Six screens now read the Fleet admin API: Organizations, Organization (header, o
 - **Menu in api mode.** Sample counts and badges are hidden, and pages that are not wired are labelled "Sample data".
 - **Non-payment wording.** The subscription state after day 30 is called "Restricted" in the sample screens. The name is an assumption; the behaviour is the decided one.
 - **Check harness.** The api pass of `npm run check` and the unit tests use a small GraphQL checker in `test/support/` in place of a `graphql` dev dependency. It covers what Fleet's queries use and is not a full implementation.
+
+## Phase 2: telemetry on the admin API (11 Dec 2026)
+
+Four more screens read the Fleet admin API: Fleet overview, Sync and queues, Scheduled jobs and Security events. App releases gains the devices on each version, and an organization's Devices and sync tab is real. That makes ten wired screens. The screens were built and checked against fixtures shaped like the contract (`fleet.schema.gql`), not against the running resolvers, so the first run against the real API is still to do. The points below change what a person sees and are assumptions until the team confirms them.
+
+What api mode shows and leaves out
+
+- **Sample and live are separate pages.** Each of the four screens keeps the design as its sample-mode page and has a separate page for api mode. Nothing from the sample page is drawn in api mode.
+- **What the API does not have is left out, with one line saying where it lives.** Fleet overview has no plans, uptime, latency, storage, service health, rollout, data-quality checks or activity feed, and says uptime, latency and storage are in CloudWatch. Sync and queues has no message delivery, outbox lag or device actions. Scheduled jobs has no next run time, no pause or "run now" and no description of a job. Security events has no failed sign-ins, lockouts, sign-in locations, thresholds or actions on a user, and says those belong to the sign-in service.
+- **Api mode opens on Fleet overview.** This replaces the phase 1 choice to open on Organizations.
+- **Each part of a page loads on its own.** If one query fails, its card shows the error and a retry and the rest of the page stays. A "Load more" that fails keeps the rows already shown.
+- **Lists come 25 at a time** with "Load more", as in phase 1.
+
+Devices and sync
+
+- **Per organization, with a picker.** The API answers for one organization at a time, so Sync and queues and Security events have an organization picker that starts on the first organization, as Reference data does. Fleet overview is the only fleet-wide view of devices.
+- **The server queues sit above the picker** on Sync and queues, because they are fleet-wide and the rest of the page is one organization.
+- **Device states are the API's.** Fleet shows Healthy, Behind, Failing or Silent as sent and does not work them out again. The meaning next to each state is the contract's own sentence. The page says the thresholds (three days, one hour) are working values and not agreed policy. A state Fleet does not know is shown by its own name.
+- **Words for the two counts.** `pendingChanges` reads "Unsent" and `failedChanges` reads "Given up" (changes a device stopped retrying).
+- **Which rows are marked.** A failing device gets the red mark; a silent or behind device gets the quieter terracotta mark. This is Fleet's choice of emphasis, not a severity from the API.
+- **Filter chip counts come from the organization's summary.** They are hidden while a clinic or app version filter narrows the list, because the summary does not have those counts.
+- **Changes a device gave up on** show the device, the kind of change (operation and entity type), the error code, attempts and first and last failure. There is no record column: the API never says which record or its values.
+- **Queues that could not be read** show the API's reason and no rows. No count is shown as zero. On Fleet overview the dead-letter number then reads "Unknown".
+- **A queue with a dead-letter message is marked red**, from the contract's sentence that anything above zero needs a person.
+
+Fleet overview
+
+- **"Needs a look"** marks an organization that has a failing or silent device, a change given up, or a security warning in the last 24 hours. Unsent changes alone do not count. This is Fleet's own reading of the API's counts, not a policy.
+- **Every number in the tiles and the table is the API's count.** Fleet adds nothing up there; only the filter chips count rows.
+
+Scheduled jobs
+
+- **Job states are the API's**: OK, Running, Failed, Late, Stuck, Never ran. Fleet does not ask for the job's interval and does not work the state out again. Late and Stuck carry the contract's sentence; the other states have none in the contract, so none is shown.
+- **"Needs a look"** counts Failed, Late, Stuck and Never ran, the same four the API counts as unhealthy on Fleet overview. Failed and Stuck get the red mark, Late and Never ran the terracotta one.
+- **Schedules in plain words.** Assumption: schedules are EventBridge expressions. Fleet reads `rate(...)` in minutes, hours or days, and these `cron(...)` forms: every minute, every N minutes, every hour at a minute, every N hours, every day at a time, one weekday or a range of weekdays at a time, and one day of the month at a time. In these expressions weekday 1 is Sunday. Cron times are UTC and the words say "UTC". Anything else (lists, "L", "#", a named month or year) shows the expression alone.
+- **A run that has not finished** shows "still running" for its duration and "Not recorded" for counts the API sent as null. A job with no run says "No run has been recorded for this job."
+
+Security events
+
+- **One sentence at the top** says the page lists what the clinic API refused or flagged, and that failed sign-ins, lockouts and sign-in locations are kept by the sign-in service.
+- **The type filter is a text box.** The contract has event types as free text with no list, so the type is typed as the API names it, or picked from the "By type" card, which lists the types in the API's summary. The type names in the fixtures are guesses.
+- **Severity** reads Info, Warning or Error. A value Fleet does not know is shown as sent. Errors get the red mark and warnings the terracotta one.
+- **"By type" does not say what period it covers**, because the contract does not say.
+- **The date range is whole days in the viewer's time zone**, as on Audit and access.
+
+App releases and organization detail
+
+- **Devices on each version** is read from `overview`, the only place the API has fleet-wide version counts. It loads on its own, so it still shows when the release feed cannot be read.
+- **A version is tagged only on an exact match.** "Latest on stable" or "Revoked on stable" appears when the platform and version equal an entry in the feed, comparing platform names without case. Fleet does not compare version numbers and does not count devices below a channel's minimum, because a device does not report its channel.
+- **An organization's Devices and sync tab** shows the same summary, device list and failures as Sync and queues, without the queues. The Overview tab's "Health and usage" card now points to it.
+
+Times and layout
+
+- **Times** show as "time ago" with the exact time on hover, and dates in the viewer's time zone, using the phase 1 helpers.
+- **State is the second column** in the device and job tables, so it stays in view when a narrow window makes the table scroll inside its card.
 
 ## Tenancy and database
 

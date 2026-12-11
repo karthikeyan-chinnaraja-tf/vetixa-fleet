@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Vetixa Fleet — internal control plane. Six screens read the Fleet admin API; the rest show sample data.",
+  "description": "Vetixa Fleet — internal control plane. Ten screens read the Fleet admin API; the rest show sample data.",
   "scripts": {
     "build": "node build.js",
     "dev": "node build.js --dev",
