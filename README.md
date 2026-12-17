@@ -1,6 +1,6 @@
 # Vetixa - Fleet
 
-Fleet is the internal console for setting up, maintaining and monitoring Vetixa organizations. It started as a design prototype in which every screen showed sample data. Phase 1 connected six screens to the Fleet admin API. Phase 2 adds telemetry (devices and sync, server queues, scheduled jobs, security events), which brings it to ten; the rest still show sample data and say so.
+Fleet is the internal console for setting up, maintaining and monitoring Vetixa organizations. It started as a design prototype in which every screen showed sample data. Phase 1 connected six screens to the Fleet admin API. Phase 2 adds telemetry (devices and sync, server queues, scheduled jobs, security events), which brings it to ten. Phase 3 adds the work of running organizations (provisioning, migrations, backups and approvals, and the changes on Organizations), which brings it to fourteen; the rest still show sample data and say so.
 
 ## Run it
 
@@ -20,7 +20,7 @@ Fleet decides its mode once, at start, from `config.json` next to `index.html`.
 
 | What happens | Mode | What you see |
 |---|---|---|
-| `config.json` is read and valid | api | Ten screens read the admin API. The top bar shows the stage. Fleet opens on Fleet overview. |
+| `config.json` is read and valid | api | Fourteen screens read the admin API. The top bar shows the stage. Fleet opens on Fleet overview. |
 | `config.json` cannot be read: opened from disk (`file://`), the single-file build, the published design copy, a 404 | sample | Everything behaves as the design prototype. The top bar shows "Sample data". No network calls for data. |
 | `config.json` is read and is wrong | neither | A "Fleet is not set up correctly" screen with the reason. Fleet does not fall back to sample data, so a broken deployment cannot be mistaken for a working one. |
 
@@ -66,7 +66,11 @@ In api mode:
 | Screen | From the admin API | Still sample, or not available |
 |---|---|---|
 | Fleet overview (`#overview`) | Fleet-wide counts (organizations, clinics, staff, devices, failing and silent devices, unsent changes, changes given up, scheduled jobs, unhealthy jobs, security warnings in 24 hours, dead-letter messages); one row per organization with the same counts; the app versions in use. When the queues could not be read the dead-letter count reads "Unknown", never zero. | No plans, uptime, latency, storage, service health, rollout, data-quality checks or activity feed: the API has none of them. One line says uptime, latency and storage are in CloudWatch. |
-| Organizations (`#organizations`) | One row per organization: name, schema, state, clinic groups, clinics (active and total), staff, clients, patients, created, last activity. KPI counts are sums of those. | No plan, uptime, latency, backlog, storage or version columns: the API does not measure them yet. The bulk actions exist only in sample mode. |
+| Organizations (`#organizations`) | One row per organization: name, schema, state (Live, Onboarding, Suspended, Deleted), migration ring, owner's email, clinic groups, clinics (active and total), staff, clients, patients, created, last activity. A suspended row says when, why, and that the clinic app does not refuse it yet. "Manage" on a row: set the ring (Engineer), suspend or resume with a reason (Ops and Engineer), ask to delete (Engineer). KPI counts are sums of the rows. | No plan, uptime, latency, backlog, storage or version columns: the API does not measure them yet. The bulk actions exist only in sample mode. |
+| Provisioning (`#provisioning`) | A form for a new organization (name, code, owner's name and email, ring) that lists it and queues the build of its schema (Ops and Engineer). Per organization, picked from a list: the build (status, step, files applied of the total, the database's error, retry after a failure), the seven go-live gates (four required, three advice), inviting the owner (the temporary password is shown once, with a copy button) and "Mark live" once the required gates pass. The queued operations, 25 at a time, by kind. | The design's wizard (legal identity, plan, seed data, admins, checks) is sample mode only. The owner creates the first clinic in the clinic app; Fleet does not. |
+| Migrations (`#releases`) | The number of migration files and the newest; per ring, how many organizations are in it and behind, and why it must wait; running a ring with a reason (Engineer); one row per built schema (ring, files applied and pending, baseline, last applied, the newest migration and its error); the migrations queued, 25 at a time. | No pause, no canary run, no app rollout, no drift checks: the API has none. App versions are on App releases. |
+| Backups (`#backups`) | One row per organization that holds data: newest backup, last good backup, last passed restore test. Per organization: its backups (kind, status, size, tables, rows, where the file is, the error) with each one's restore test; asking to restore a finished backup with a reason (Engineer). A banner says backups are taken by hand with `npm run org:backup` and nothing is scheduled yet. | No instance snapshots, point-in-time recovery, cross-region copy or recovery targets, and Fleet cannot download a backup. |
+| Approvals (`#approvals`) | Every request to delete or restore an organization (at most 100): action, organization, status, reason, who asked and when, who decided, the note, and what happens next. An Engineer who did not ask approves or rejects it with a note. An Engineer asks to delete an organization here or from its row on Organizations; restores are asked for on Backups. | Nothing. |
 | Organization (`#org-<code>`) | Header; Overview (the same counts, clinics by status); Clinics tab (groups as a grouping; status, city, time zone, members, pending invites); Devices and sync tab (the organization's sync summary, its devices with state, clinic and app version filters, and the changes a device gave up on); Audit tab (the organization's audit log, 25 at a time with "Load more"). | Subscription, Configuration, Flags and Usage show an "Arrives in a later phase" card instead of data. The server queues are fleet-wide, so they are on Sync and queues. |
 | Sync and queues (`#sync`) | Fleet-wide: the server queues (waiting, in flight, delayed, dead letter), or the API's reason when they could not be read. Per organization, chosen with a picker: the sync summary, the devices (25 at a time; filters for state, clinic and app version), the changes a device gave up on (kind of change, error code, attempts, first and last failure), and the app versions in use. | No message delivery, outbox lag, pipeline view or device actions (request a sync, re-bootstrap, revoke). A change a device gave up on never shows which record or its values. |
 | Scheduled jobs (`#jobs`) | Each job: the state the API gives it, the schedule as written and in plain words, last run, last success, runs and failures in 24 hours. Runs, 25 at a time, filtered by job and status. | No next run time, no pause or "run now", no description of what a job does. |
@@ -75,6 +79,8 @@ In api mode:
 | Reference data (`#reference-data`) | Per organization: datasets with row counts, clinic-added counts and last change; pending catalog requests. | Drafts, versions, import and publish are marked "Not available yet". No version is invented. |
 | App releases (`#app-releases`) | Per platform and channel: latest version, released, minimum supported version, rollout, mandatory, build details, revoked versions. When the feed is unavailable the page shows the API's reason. Devices on each version, from every device's last report (read from `overview`, on its own, so it still shows when the feed does not). | Publishing and rollout by ring are not available. Fleet does not count devices below a channel's minimum: a device does not report its channel. |
 | Console settings (`#console-settings`) | The signed-in person, their saved preferences (saved through `savePreferences`, with saving, saved and error states), the team, the environment. | The defaults for a new organization, Security and Integrations cards are sample and marked. The stored preferences are not acted on yet: theme and side menu stay in the browser. |
+
+Changes follow the admin API's roles (Viewer reads; Ops and Engineer as each row above says) and a person never sees a button their role cannot use; a line says what their role does not allow. The API is still the authority: a refusal is shown with its reason. A change that needs a sign-in from the last 15 minutes (suspend, resume, running migrations, deciding an approval) says "Sign in again to do this" when the session is older. Reasons must be at least 10 characters; the form says so before sending.
 
 Every other page is sample data in both modes. In api mode each of them carries a "Sample data" note under its title and is labelled in the side menu, and the menu's sample counts are hidden.
 
@@ -120,11 +126,13 @@ Dependencies point inward: `ui → application → domain`, and `application →
 
 `adminApi.js` is plain `fetch`: no GraphQL client library. A failure the API reports arrives as a GraphQL error whose message is JSON (`code`, `message`, `details`, `requestId`); a request that never got an answer is a separate `network` error. `AWSJSON` values are JSON strings in both directions.
 
-Three things the phase 2 screens added to that pattern:
+Three things the phase 2 screens added to that pattern (phase 3 adds a fourth, below):
 
 - A screen whose sample design shows things the API does not have keeps the design as `ui/<Name>Sample.jsx` for sample mode and gets a separate `ui/<Name>Live.jsx` for api mode. The page file picks one by `source`. Nothing from the sample file is rendered in api mode.
 - A page that asks more than one question loads each on its own (`useRemote` or `usePaged` per query), so one query that fails shows its error and retry in its own card and the rest of the page stays.
 - What two features both need is in `shared/`: `infrastructure/deviceSync.js` (summary, devices, failures), `infrastructure/paging.js`, `domain/deviceState.js`, `domain/numbers.js` and `ui/syncBits.jsx`.
+
+Phase 3 adds changes. A repository sends a mutation with `adminApi.query` like any query; the application hook wraps it in `useAction` (`shared/application/useAction.js`: idle, running, done or error) and asks `usePermissions()` what the person's role may do (`shared/domain/fleetRoles.js` mirrors the API's handler map). `shared/ui/actionBits.jsx` has the form parts: `ReasonForm`, `ActionProblem` (which reads FORBIDDEN with `REAUTH_REQUIRED` as "Sign in again to do this"), `OnceSecret` and `RoleLine`. A change the API answers with the new row replaces it on screen with `remote.update`, so the page does not reload and lose what it just said.
 
 To wire another screen: add the query to its repository, move its mock into `<name>.sample.js`, mark its menu entry `wired` in `shell/navigation.js`, pass `wired` to `<FleetShell>`, add SDL-shaped fixtures and a mapping test, and add the route to the api pass in `scripts/crawl.jsx`.
 
@@ -135,12 +143,12 @@ To wire another screen: add the query to its repository, move its mock into `<na
 | `#overview` | overview (reads the admin API) |
 | `#organizations` | organizations (reads the admin API) |
 | `#org-<code>`, and `-clinics`, `-sync`, `-subscription`, `-config`, `-flags`, `-usage`, `-audit` after it | org-detail. `<code>` is the organization's code in lower case with anything but letters and digits removed (`NORTH-GATE` is `#org-northgate`). In sample mode the one organization is `#org-harborview`. |
-| `#provisioning` | provisioning |
+| `#provisioning` | provisioning (reads the admin API) |
 | `#health` | health (deferred, hidden from the menu) |
 | `#sync` | sync (reads the admin API) |
 | `#incidents` | incidents (deferred, hidden from the menu) |
-| `#releases` | releases |
-| `#backups` | backups |
+| `#releases` | releases: migrations (reads the admin API) |
+| `#backups` | backups (reads the admin API) |
 | `#reference-data` | reference-data (reads the admin API) |
 | `#flags` | flags |
 | `#usage` | usage |
@@ -148,6 +156,7 @@ To wire another screen: add the query to its repository, move its mock into `<na
 | `#subscriptions` | subscriptions |
 | `#plans` | plans |
 | `#audit` | audit (reads the admin API) |
+| `#approvals` | approvals (reads the admin API) |
 | `#console-settings` | settings (reads the admin API) |
 | `#configuration` | configuration |
 | `#announcements` | announcements |
@@ -203,6 +212,8 @@ There are no new dependencies, runtime or development.
 
 ## What the backend has to provide
 
+Phase 3 adds tenancy to the contract: `provisioning`, `operations`, `migrations`, `backupOverview`, `backups` and `approvals`, and the mutations `provisionOrganization`, `retryProvisioning`, `inviteOrganizationOwner`, `markOrganizationLive`, `setOrganizationRing`, `suspendOrganization`, `resumeOrganization`, `runMigrations`, `requestApproval` and `decideApproval`. Every query and mutation in the contract is now used by a screen.
+
 Phase 1 exists: a separate admin API with `me`, `team`, `organizations`, `organization`, `auditEvents`, `dataAccessEvents`, `activity`, `referenceData`, `appReleases` and `savePreferences`. Phase 2 adds nine queries to the contract: `overview`, `syncSummary`, `devices`, `syncFailures`, `queues`, `jobs`, `jobRuns`, `securitySummary` and `securityEvents`. The console's phase 2 screens are checked two ways: `npm run check` against fixtures shaped like that contract, and a browser run against the local admin API (`petcare-backend`, `npm run local:fleet`). Neither has run against a deployed stage. The list below is the design's full wish list, written before the pricing and deferral decisions; read it with `docs/DECISIONS.md`.
 
 - Tenant catalog in a shared `platform` schema: orgs, schema name and version, database, plan, status, go-live gates.
@@ -227,7 +238,7 @@ Phase 1 exists: a separate admin API with `me`, `team`, `organizations`, `organi
 
 ## Checks and tests
 
-`npm run check` builds the bundle, renders every route once on the server, then mounts each route in a simulated browser and clicks every button. It needs no backend. The click-through runs seven times:
+`npm run check` builds the bundle, renders every route once on the server, then mounts each route in a simulated browser and clicks every button. It needs no backend. The click-through runs eight times:
 
 1. Sample mode, every route.
 2. Api mode, every route, against a stand-in for the admin API that answers from fixtures in `test/fixtures/`. The stand-in validates every request against the SDL copy, so a query the real API would refuse fails here. Wired pages must show fixture data and none of the sample design's text; pages that are not wired must be marked as sample and must make no API call.
@@ -235,7 +246,8 @@ Phase 1 exists: a separate admin API with `me`, `team`, `organizations`, `organi
 4. Api mode with a failing API: first every query answers with an error, then the API cannot be reached. Wired pages must show the error state and keep the shell.
 5. Api mode with one query failing and the rest answering: the failed part must show its error and the rest of the page must still show its data.
 6. Api mode with a "Load more" that fails: the rows already shown must stay, beside the error.
-7. The screens before the app: no `config.json`, no access, unreachable, a wrong `config.json`, signed out, signed in (which opens on Fleet overview).
+7. Changes filled in and sent, as a person would: what a Viewer, Ops and an Engineer are offered, a suspension, a ring moved and back, a new organization, the owner's password shown once, a migration run, a restore and a deletion asked for, a deletion approved, and the "Sign in again to do this" answer for an old sign-in. The stand-in refuses a mutation the person's role cannot make, as the API does.
+8. The screens before the app: no `config.json`, no access, unreachable, a wrong `config.json`, signed out, signed in (which opens on Fleet overview).
 
 The server render of a wired page shows only its loading state, because it cannot wait for data; passes 2 to 6 cover the rest. The check does not look at how pages appear: use a browser for layout, themes and widths.
 

@@ -1,8 +1,10 @@
 // OrganizationsPage.jsx — Organizations registry: one row per organization, which is one database schema.
 import React from "react";
-import {alpha, C, FONT_SANS, FI, Pill, Card, ColHead, Dot, OrgMark, Mono, btnLine, btnTerra, FleetShell, KpiStrip, FilterChips, Remote, CardFoot} from "../../../shared/ui/index.js";
+import {alpha, C, FONT_SANS, FI, Pill, Card, ColHead, Dot, OrgMark, Mono, btnLine, btnTerra, btnXs, btnSm, FleetShell, KpiStrip, FilterChips, Remote, CardFoot,
+  ReasonForm, ChoiceField, ActionProblem, DoneLine, RoleLine, btnOff} from "../../../shared/ui/index.js";
 import {formatDate, timeAgo} from "../../../shared/domain/time.js";
-import {useOrganizations} from "../application/useOrganizations.js";
+import {RINGS, RING_NOTE, SUSPEND_NOTE, DELETE_NOTE} from "../../../shared/domain/tenancy.js";
+import {useOrganizations, useOrganizationActions, useOrganizationChange} from "../application/useOrganizations.js";
 import {STATE, stateChips, filterOrganizations, organizationTotals} from "../domain/organizations.rules.js";
 
 const num = n => (typeof n === "number" ? n.toLocaleString("en-IN") : "");
@@ -11,6 +13,8 @@ const NumCell = ({children}) => <div style={{textAlign: "right"}}><Mono size={11
 // One list of columns per data source. The API has no health, backlog, storage, version or plan yet, so those are not drawn.
 const COLUMNS = {
   api: [
+    {label: "Ring", width: "38px", right: true, cell: o => <NumCell>{o.ring == null ? "" : o.ring}</NumCell>},
+    {label: "Owner", width: "minmax(110px, 0.8fr)", cell: o => <div className="fl-nw" style={{minWidth: 0, fontSize: 11.5, color: o.owner ? C.inkSoft : C.muted}} title={o.owner}>{o.owner || "None on record"}</div>},
     {label: "Groups", width: "50px", right: true, cell: o => <NumCell>{num(o.groups)}</NumCell>},
     {label: "Clinics", width: "64px", right: true, cell: o => <NumCell>{num(o.activeClinics)}/{num(o.clinics)}</NumCell>},
     {label: "Staff", width: "48px", right: true, cell: o => <NumCell>{num(o.staff)}</NumCell>},
@@ -44,15 +48,61 @@ function kpisFor(page) {
   return items;
 }
 
-function OrganizationsList({page}) {
+// The changes one organization allows the signed-in person. Each change is one small form.
+function ManagePanel({row, actions, remote, onClose}) {
+  const [open, setOpen] = React.useState(null);
+  const [ring, setRing] = React.useState(String(row.ring == null ? 2 : row.ring));
+  const ringChange = useOrganizationChange("setRing", remote);
+  const suspend = useOrganizationChange("suspend", remote);
+  const resume = useOrganizationChange("resume", remote);
+  const del = useOrganizationChange("requestDelete", remote);
+  const toggle = id => setOpen(o => (o === id ? null : id));
+  const ringOff = ringChange.status === "running" || Number(ring) === row.ring;
+  return (
+    <div style={{padding: "4px 14px 10px 50px", display: "flex", flexDirection: "column", gap: 9, background: alpha(C.bgDeep, "33")}}>
+      {actions.setRing && (
+        <div style={{display: "flex", alignItems: "flex-end", gap: 10, flexWrap: "wrap"}}>
+          <div style={{width: 260, maxWidth: "100%"}}>
+            <ChoiceField id={`ring-${row.id}`} label="Migration ring" value={ring} onChange={v => { setRing(v); ringChange.reset(); }}
+              options={RINGS.map(r => ({value: String(r), label: `Ring ${r} (${RING_NOTE[r]})`}))}/>
+          </div>
+          <button style={{...btnSm, ...(ringOff ? btnOff : null)}} disabled={ringOff} onClick={() => ringChange.run(row, Number(ring))}>{ringChange.status === "running" ? "Saving…" : "Save ring"}</button>
+          {ringChange.status === "done" && <DoneLine>Ring {row.ring} saved.</DoneLine>}
+        </div>
+      )}
+      {ringChange.status === "error" && <ActionProblem error={ringChange.error}/>}
+      <div style={{display: "flex", gap: 8, flexWrap: "wrap"}}>
+        {actions.suspend && <button style={btnSm} aria-expanded={open === "suspend"} onClick={() => toggle("suspend")}><FI name="pause" size={12} color={C.inkSoft}/>Suspend…</button>}
+        {actions.resume && <button style={btnSm} aria-expanded={open === "resume"} onClick={() => toggle("resume")}><FI name="play" size={12} color={C.inkSoft}/>Resume…</button>}
+        {actions.requestDelete && <button style={btnSm} aria-expanded={open === "delete"} onClick={() => toggle("delete")}><FI name="trash" size={12} color={C.inkSoft}/>Ask to delete…</button>}
+        <button style={{...btnSm, marginLeft: "auto"}} onClick={onClose}>Close</button>
+      </div>
+      {open === "suspend" && actions.suspend && <ReasonForm id={`suspend-${row.id}`} title={`Suspend ${row.name}`} intro={SUSPEND_NOTE} submitLabel="Suspend" danger
+        action={suspend} onSubmit={reason => suspend.run(row, reason)} onCancel={() => setOpen(null)}/>}
+      {open === "resume" && actions.resume && <ReasonForm id={`resume-${row.id}`} title={`Resume ${row.name}`} intro="The organization goes back to Live." submitLabel="Resume"
+        action={resume} onSubmit={reason => resume.run(row, reason)} onCancel={() => setOpen(null)}/>}
+      {open === "delete" && del.status !== "done" && <ReasonForm id={`delete-${row.id}`} title={`Ask to delete ${row.name}`} intro={DELETE_NOTE} submitLabel="Ask a second Engineer" danger
+        action={del} onSubmit={reason => del.run(row, reason)} onCancel={() => setOpen(null)}/>}
+      {del.status === "done" && <DoneLine>Request sent. Another Engineer approves or rejects it on <a href="#approvals" style={{color: C.terraInk}}>Approvals</a> within 24 hours.</DoneLine>}
+      {suspend.status === "done" && row.status === "SUSPENDED" && <DoneLine>Suspended. {SUSPEND_NOTE}</DoneLine>}
+      {resume.status === "done" && row.status === "LIVE" && <DoneLine>Resumed. The organization is Live again.</DoneLine>}
+      {actions.engineerOnly && <RoleLine>Changing the ring and asking to delete need the Engineer role.</RoleLine>}
+    </div>
+  );
+}
+
+function OrganizationsList({page, remote}) {
   const live = page.source === "api";
+  const actionsOf = useOrganizationActions();
+  const [managing, setManaging] = React.useState(null);
+  const manage = live && page.rows.some(r => actionsOf(r).any);
   const [filter, setFilter] = React.useState("all");
   const [text, setText] = React.useState("");
   const [sel, setSel] = React.useState([]);
   const rows = filterOrganizations(page.rows, filter, text);
   const columns = COLUMNS[page.source];
   // Bulk actions are part of the design and have no API yet, so the selection column shows in sample mode only.
-  const grid = `${live ? "" : "20px "}minmax(150px, 1fr) 112px ${columns.map(c => c.width).join(" ")}`;
+  const grid = `${live ? "" : "20px "}minmax(150px, 1fr) 112px ${columns.map(c => c.width).join(" ")}${manage ? " 76px" : ""}`;
   const toggle = id => setSel(s => (s.includes(id) ? s.filter(x => x !== id) : [...s, id]));
 
   return (
@@ -88,16 +138,19 @@ function OrganizationsList({page}) {
           </div>
         )}
 
-        <ColHead grid={grid} gap={8} cols={[...(live ? [] : [{label: ""}]), {label: "Organization"}, {label: "State"}, ...columns]}/>
+        <ColHead grid={grid} gap={8} cols={[...(live ? [] : [{label: ""}]), {label: "Organization"}, {label: "State"}, ...columns, ...(manage ? [{label: "", right: true}] : [])]}/>
 
         {rows.length === 0 && <div style={{padding: "12px 14px", fontSize: 12, color: C.muted}}>{page.rows.length ? "No organization matches this filter." : "There are no organizations yet."}</div>}
         {rows.map((o, i) => {
           const st = STATE[o.state] || STATE.unknown;
           const checked = sel.includes(o.id);
+          const actions = live ? actionsOf(o) : {any: false};
+          const last = i === rows.length - 1;
           return (
-            <div key={o.id} style={{
+            <div key={o.id} style={{borderBottom: last ? "none" : `1px solid ${C.lineSoft}`}}>
+            <div style={{
               display: "grid", gridTemplateColumns: grid, gap: 8, alignItems: "center",
-              padding: "7px 14px", borderBottom: i === rows.length - 1 ? "none" : `1px solid ${C.lineSoft}`,
+              padding: "7px 14px",
               background: checked ? alpha(C.bgDeep, "55") : o.tone === "crit" ? alpha(C.red, "06") : "transparent",
             }}>
               {!live && (
@@ -118,6 +171,19 @@ function OrganizationsList({page}) {
               </a>
               <div><Pill tone={st.tone} pulse={o.state === "provisioning"}>{st.label}</Pill></div>
               {columns.map(c => <React.Fragment key={c.label}>{c.cell(o)}</React.Fragment>)}
+              {manage && <div style={{display: "flex", justifyContent: "flex-end"}}>
+                {actions.any && <button style={btnXs} aria-expanded={managing === o.id} onClick={() => setManaging(m => (m === o.id ? null : o.id))}>{managing === o.id ? "Close" : "Manage"}</button>}
+              </div>}
+            </div>
+            {live && o.status === "SUSPENDED" && (
+              <div style={{padding: "0 14px 7px 50px", fontSize: 11, color: C.inkSoft, lineHeight: 1.45}}>
+                Suspended {formatDate(o.suspendedAt)}{o.suspendedReason ? `: ${o.suspendedReason}` : ""}. Recorded only: the clinic app does not refuse a suspended organization yet.
+              </div>
+            )}
+            {live && o.status === "DELETED" && (
+              <div style={{padding: "0 14px 7px 50px", fontSize: 11, color: C.muted, lineHeight: 1.45}}>Deleted: its sign-ins no longer work. The schema and its data are kept until someone purges them by hand.</div>
+            )}
+            {managing === o.id && actions.any && <ManagePanel row={o} actions={actions} remote={remote} onClose={() => setManaging(null)}/>}
             </div>
           );
         })}
@@ -125,7 +191,7 @@ function OrganizationsList({page}) {
         <CardFoot>
           <span>Showing {rows.length} of {page.total} organizations</span>
           <span>{live
-            ? "One row per organization, which is one schema. Uptime, latency, sync backlog, storage and app version are not measured yet."
+            ? "One row per organization, which is one schema. Ring 0 receives a migration first, ring 2 last. Uptime, latency, sync backlog, storage and app version are not measured yet."
             : "Sample rows. An organization is live once its go-live checklist is complete."}</span>
         </CardFoot>
       </Card>
@@ -150,7 +216,7 @@ export default function OrganizationsPage() {
         <a href="#provisioning" style={{...btnTerra, textDecoration: "none"}}><FI name="wand" size={13} color={C.onAccent}/>New organization</a>
       </React.Fragment>}
     >
-      <Remote remote={remote} what="organizations">{data => <OrganizationsList page={data}/>}</Remote>
+      <Remote remote={remote} what="organizations">{data => <OrganizationsList page={data} remote={remote}/>}</Remote>
     </FleetShell>
   );
 }

@@ -12,7 +12,7 @@ export const MODULES = [
     item("overview", "Fleet overview", "grid", "#overview", wired),
     item("orgs", "Organizations", "org", "#organizations", {count: 42, ...wired}),
     item("orgdetail", "Org detail", "building", "#org-harborview", {sub: true, sampleRoute: true, ...wired}),
-    item("provision", "Provisioning", "wand", "#provisioning", {count: 2, accent: "terra"}),
+    item("provision", "Provisioning", "wand", "#provisioning", {count: 2, accent: "terra", ...wired}),
     item("dataimport", "Data import", "upload", "#data-import", {count: 1, accent: "terra", ...deferred}),
   ]},
   {section: "Monitoring", about: "What is happening right now", short: "Monitor", icon: "pulse", items: [
@@ -23,9 +23,9 @@ export const MODULES = [
     item("security", "Security events", "shield", "#security-events", {count: 3, accent: "red", ...wired}),
   ]},
   {section: "Maintenance", about: "Changes you roll out", short: "Maintain", icon: "rocket", items: [
-    item("releases", "Migrations", "rocket", "#releases", {count: 1, accent: "red"}),
+    item("releases", "Migrations", "rocket", "#releases", {count: 1, accent: "red", ...wired}),
     item("appreleases", "App releases", "monitor", "#app-releases", wired),
-    item("backups", "Backups & restore", "database", "#backups"),
+    item("backups", "Backups & restore", "database", "#backups", wired),
     item("refdata", "Reference data", "layers", "#reference-data", wired),
     item("flags", "Feature flags", "flag", "#flags"),
   ]},
@@ -44,6 +44,7 @@ export const MODULES = [
   ]},
   {section: "Governance", about: "Who did what, and the rules", short: "Govern", icon: "shieldCheck", items: [
     item("audit", "Audit & access", "shieldCheck", "#audit", {count: 1, ...wired}),
+    item("approvals", "Approvals", "checkDouble", "#approvals", {count: 1, accent: "terra", ...wired}),
     item("datarequests", "Data requests", "clipboard", "#data-requests", {count: 3}),
     item("configuration", "Configuration", "sliders", "#configuration"),
     item("settings", "Console settings", "gear", "#console-settings", wired),

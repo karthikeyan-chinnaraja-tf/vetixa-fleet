@@ -1,11 +1,12 @@
 // Mounts every route in a DOM and clicks every button once. Catches errors in branches a static render never reaches.
-// Six passes:
+// Seven passes:
 //   sample    every route, with no backend and no config.json: the design prototype
 //   api       every route against a fake admin API that answers from SDL-shaped fixtures (test/fixtures)
 //   empty     the wired routes against an API with no organizations, no jobs, and no release feed or queues to read
 //   error     the wired routes while the API answers every query with an error, then while it is unreachable
 //   partial   one query fails while the rest answer: the failed part says so and the rest of the page stays
 //   more      a "Load more" that fails keeps the rows already shown
+//   changes   forms filled in and sent: what each role sees, a refusal for an old sign-in, and the page after the API answers
 // and a last pass over the screens shown before the app: sign-in, no access, API unreachable, bad config.
 import "./dom-setup.js";
 import {readFileSync} from "node:fs";
@@ -18,7 +19,7 @@ import {createFixtureApi, LOCAL_CONFIG} from "../test/support/fixtureApi.js";
 import {FIXTURE_ORG} from "../test/fixtures/fleetFixtures.js";
 
 const SDL = readFileSync("test/fixtures/fleet.schema.gql", "utf8");
-const WIRED = ["overview", "organizations", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings"];
+const WIRED = ["overview", "organizations", "provisioning", "releases", "backups", "approvals", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings"];
 const ORG_ROUTES = orgRouteNames(FIXTURE_ORG.slug);
 // An organization that is still being set up: no clinics, no devices, nothing reported.
 const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync"];
@@ -112,6 +113,10 @@ function failed(needle) {
 const SHOWS = {
   "overview": "Counted 10 Dec 2026",
   "organizations": "Lakeside Veterinary Group",
+  "provisioning": "relation \"clinic_groups\" does not exist",
+  "releases": "Ring 0 is not finished: Lakeside Veterinary Group still behind.",
+  "backups": "pg_dump: error: query was canceled due to statement timeout",
+  "approvals": "The owner closed the clinic and asked us to stop the account.",
   "sync": "Reception PC",
   "jobs": "Every day at 00:30 UTC",
   "security-events": "Role changed from MANAGER to CLINIC_ADMIN.",
@@ -127,6 +132,10 @@ const orgTabShows = name => (name.endsWith("-clinics") ? "Lakeside Exotics Kochi
 // Text that must never reach a page that reads the API: the sample numbers of the design.
 const SAMPLE_ONLY = {
   "overview": ["Service health", "Data-quality checks", "Recent ops activity", "Harborview Pet Care", "p95"],
+  "provisioning": ["Brightwater", "Fernhill", "Alderway", "Draft saved"],
+  "releases": ["0148", "org_harborview", "Pause run", "Run next ring"],
+  "approvals": ["Harborview", "Three sample requests"],
+  "backups": ["org_ironwood", "Instance snapshot", "Cross-region copy", "Recovery targets"],
   "sync": ["Server pipeline", "Why pushes were rejected", "Heartbeat contract", "Harborview"],
   "jobs": ["dunning-reminders", "Next up", "What every job must do"],
   "security-events": ["Failed sign-ins by org", "Thresholds", "What Fleet can do to a user", "Lockouts 24h", "Dubai"],
@@ -172,6 +181,201 @@ async function loadMoreFails(api, name, field, kept) {
   return true;
 }
 
+
+// ---- Changes: forms filled in and sent, as a person would ----
+const buttonsNamed = (host, name) => [...host.querySelectorAll("button")].filter(b => b.textContent.trim() === name);
+async function press(host, name, index = 0) {
+  const button = buttonsNamed(host, name)[index];
+  if (!button) throw new Error(`no button "${name}"`);
+  if (button.disabled) throw new Error(`the button "${name}" is off`);
+  React.act(() => { button.dispatchEvent(new window.MouseEvent("click", {bubbles: true})); });
+  await settle();
+}
+// Sets a controlled input, textarea or select the way React notices.
+async function fill(host, selector, value) {
+  const el = host.querySelector(selector);
+  if (!el) throw new Error(`no field ${selector}`);
+  const proto = el.tagName === "TEXTAREA" ? window.HTMLTextAreaElement : el.tagName === "SELECT" ? window.HTMLSelectElement : window.HTMLInputElement;
+  Object.getOwnPropertyDescriptor(proto.prototype, "value").set.call(el, value);
+  React.act(() => { el.dispatchEvent(new window.Event(el.tagName === "SELECT" ? "change" : "input", {bubbles: true})); });
+  await settle();
+}
+const must = (ok, message) => { if (!ok) throw new Error(message); };
+
+// Mounts a route against a fixture API with the given options and runs `steps(host, api)`.
+async function scenario(label, options, route, steps) {
+  errors.length = 0;
+  const api = createFixtureApi(SDL, options);
+  await React.act(async () => { await startSession(browserEnv(api.fetch)); });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const problems = [];
+  try {
+    React.act(() => { root.render(<App initialRoute={route}/>); });
+    await settle();
+    await steps(host, api);
+  } catch (e) {
+    problems.push("THROWN " + (e && e.message));
+  }
+  try { React.act(() => { root.unmount(); }); await settle(); } catch (e) { problems.push("THROWN on unmount " + (e && e.message)); }
+  host.remove();
+  problems.push(...errors);
+  if (problems.length) { origError("FAIL", label, "\n   " + [...new Set(problems)].slice(0, 4).join("\n   ")); return false; }
+  console.log("ok  ", label);
+  return true;
+}
+const mutationsSent = api => api.calls.filter(c => /^\s*mutation/.test(c.query));
+
+const CHANGES = [
+  ["organizations: a Viewer sees no changes", {role: "VIEWER"}, "organizations", async host => {
+    must(text(host).includes("Lakeside Veterinary Group"), "no organizations");
+    must(!buttonsNamed(host, "Manage").length, "a Viewer is offered Manage");
+  }],
+  ["organizations: Ops suspends with a reason", {role: "OPS"}, "organizations", async (host, api) => {
+    await press(host, "Manage");
+    must(!host.querySelector('select[id^="ring-"]'), "Ops is offered the ring");
+    must(text(host).includes("Changing the ring and asking to delete need the Engineer role."), "does not say what Ops cannot do");
+    await press(host, "Suspend…");
+    must(buttonsNamed(host, "Suspend")[0].disabled, "suspend is on with no reason");
+    await fill(host, "textarea", "Owner asked us to pause the account");
+    await press(host, "Suspend");
+    must(mutationsSent(api).some(c => /suspendOrganization/.test(c.query) && c.variables.reason === "Owner asked us to pause the account"), "did not send the suspension");
+    must(text(host).includes("Suspended. Suspension is recorded and shown in Fleet."), "does not say it is suspended");
+    must(text(host).includes("Recorded only: the clinic app does not refuse a suspended organization yet."), "the row does not say suspension is not enforced");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["organizations: an old sign-in reads sign in again", {reauth: true}, "organizations", async host => {
+    await press(host, "Manage");
+    await press(host, "Suspend…");
+    await fill(host, "textarea", "Owner asked us to pause the account");
+    await press(host, "Suspend");
+    must(alerts(host).some(a => a.includes("Sign in again to do this")), "does not ask to sign in again");
+  }],
+  ["provisioning: a Viewer reads, and is told why there is no form", {role: "VIEWER"}, "provisioning", async host => {
+    must(text(host).includes("Starting a new organization needs the Ops or Engineer role."), "no role line for the form");
+    must(text(host).includes("Inviting the owner and marking live need the Ops or Engineer role."), "no role line for the gates");
+    must(!buttonsNamed(host, "Provision").length && !buttonsNamed(host, "Retry the build").length, "a Viewer is offered a change");
+  }],
+  ["provisioning: Ops provisions an organization and sees its build queued", {role: "OPS"}, "provisioning", async (host, api) => {
+    must(buttonsNamed(host, "Provision")[0].disabled, "provision is on with an empty form");
+    await fill(host, "#np-name", "Brightwater Vets");
+    await fill(host, "#np-code", "Brightwater");
+    must(text(host).includes("Schema org_brightwater."), "the code was not put in lower case, or no schema name shown");
+    await fill(host, "#np-owner", "Sneha Iyer");
+    await fill(host, "#np-email", "sneha@brightwater.in");
+    await press(host, "Provision");
+    const sent = mutationsSent(api).find(c => /provisionOrganization/.test(c.query));
+    must(sent && sent.variables.input.code === "brightwater" && sent.variables.input.ring === 2, "did not send the new organization");
+    must(text(host).includes("Brightwater Vets is listed and the build of its schema is queued."), "does not say it is queued");
+    must(host.querySelector("#pv-org").value === api.fixtures.organizations[3].id, "does not open the new organization");
+    must(text(host).includes("Waiting for the background runner."), "does not show the queued build");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["provisioning: a live organization's owner is not re-invited", {}, "provisioning", async host => {
+    await fill(host, "#pv-org", "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b");
+    must(!buttonsNamed(host, "Issue a new temporary password").length && !buttonsNamed(host, "Invite the owner").length, "a live owner can be re-invited");
+    must(text(host).includes("resets their own password from the sign-in page"), "does not say how a live owner gets back in");
+  }],
+  ["provisioning: inviting the owner shows the password once", {}, "provisioning", async (host, api) => {
+    const northGate = api.fixtures.organizations.find(o => o.code === "NORTH-GATE");
+    northGate.schemaReady = true;
+    await fill(host, "#pv-org", "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b");
+    await fill(host, "#pv-org", northGate.id);
+    await press(host, "Invite the owner");
+    must(text(host).includes("Fx7!tempPass-2026"), "the password is not shown");
+    must(text(host).includes("It will not be shown again."), "no warning that it is shown once");
+    await press(host, "I have passed it on");
+    must(!text(host).includes("Fx7!tempPass-2026"), "the password is still shown");
+  }],
+  ["migrations: Ops reads the rings and is told who runs them", {role: "OPS"}, "releases", async host => {
+    must(text(host).includes("Running migrations needs the Engineer role."), "no role line");
+    must(!buttonsNamed(host, "Run ring 0…").length, "Ops is offered a run");
+  }],
+  ["migrations: an Engineer runs ring 0 with a reason", {}, "releases", async (host, api) => {
+    must(!buttonsNamed(host, "Run ring 1…").length, "a waiting ring can be run");
+    await press(host, "Run ring 0…");
+    await fill(host, "#ring-run-0-reason", "Ship the reminder snooze column");
+    await press(host, "Queue 1 migration");
+    must(mutationsSent(api).some(c => /runMigrations/.test(c.query) && c.variables.ring === 0), "did not send the run");
+    must(text(host).includes("Queued 1 migration for ring 0."), "does not say what was queued");
+    must(text(host).includes("Queued"), "the schema does not show its queued migration");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["migrations: an old sign-in reads sign in again", {reauth: true}, "releases", async host => {
+    await press(host, "Run ring 0…");
+    await fill(host, "#ring-run-0-reason", "Ship the reminder snooze column");
+    await press(host, "Queue 1 migration");
+    must(alerts(host).some(a => a.includes("Sign in again to do this")), "does not ask to sign in again");
+  }],
+  ["backups: Ops reads backups and is told who asks to restore", {role: "OPS"}, "backups", async host => {
+    must(text(host).includes("Asking to restore needs the Engineer role."), "no role line");
+    must(text(host).includes("A scheduled nightly backup is not set up yet"), "no note that backups are not scheduled");
+    must(!buttonsNamed(host, "Ask to restore…").length, "Ops is offered a restore");
+  }],
+  ["backups: an Engineer asks to restore a finished backup", {}, "backups", async (host, api) => {
+    must(buttonsNamed(host, "Ask to restore…").length === 2, "only finished backups may be restored");
+    await press(host, "Ask to restore…");
+    await fill(host, "#restore-b-a1-reason", "A bulk import overwrote patient records");
+    await press(host, "Ask a second Engineer");
+    const sent = mutationsSent(api).find(c => /requestApproval/.test(c.query));
+    must(sent && sent.variables.input.backupId === "b-a1" && sent.variables.input.action === "RESTORE_ORGANIZATION", "did not send the request");
+    must(alerts(host).some(a => a.includes("There is already an open request")), "the second request for the same organization is not refused");
+    await press(host, "Show", 0);
+    await press(host, "Ask to restore…");
+    await fill(host, "#restore-b-c2-reason", "The owner wants the September copy back");
+    await press(host, "Ask a second Engineer");
+    must(text(host).includes("Restore of Peepal Tree Pet Clinic requested."), "does not say it was requested");
+  }],
+  ["approvals: a Viewer reads every request and decides none", {role: "VIEWER"}, "approvals", async host => {
+    must(text(host).includes("Old Mill Vets"), "no requests");
+    must(!buttonsNamed(host, "Decide").length, "a Viewer is offered a decision");
+    must(text(host).includes("Asking for and deciding a deletion or a restore need the Engineer role."), "no role line");
+  }],
+  ["approvals: an Engineer approves a deletion, which is carried out at once", {}, "approvals", async (host, api) => {
+    must(buttonsNamed(host, "Decide").length === 1, "only the request someone else made can be decided");
+    must(text(host).includes("Waiting for another Engineer. The person who asked can never decide."), "does not say why the own request cannot be decided");
+    await press(host, "Decide");
+    await fill(host, "#decide-ap-1-note", "Confirmed with the owner by phone");
+    await press(host, "Approve and delete now");
+    const sent = mutationsSent(api).find(c => /decideApproval/.test(c.query));
+    must(sent && sent.variables.approve === true && sent.variables.note === "Confirmed with the owner by phone", "did not send the decision");
+    must(text(host).includes("Delete organization for Peepal Tree Pet Clinic: carried out."), "does not say it was carried out");
+    must(api.fixtures.organizations[2].status === "DELETED", "the organization was not deleted");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["approvals: deciding with an old sign-in reads sign in again", {reauth: true}, "approvals", async host => {
+    await press(host, "Decide");
+    await press(host, "Reject");
+    must(alerts(host).some(a => a.includes("Sign in again to do this")), "does not ask to sign in again");
+  }],
+  ["approvals: an Engineer asks to delete an organization", {}, "approvals", async (host, api) => {
+    must(buttonsNamed(host, "Ask a second Engineer")[0].disabled, "asking is on with no organization and no reason");
+    await fill(host, "#del-org", "7a2e3d4c-5b6a-4f70-9b8c-0d1e2f3a4b5c");
+    await fill(host, "#del-ask-reason", "The trial ended and the owner left");
+    await press(host, "Ask a second Engineer");
+    must(text(host).includes("Deletion of North Gate Animal Hospital requested."), "does not say it was requested");
+    must(api.fixtures.approvals[0].organizationName === "North Gate Animal Hospital" && text(host).includes("The trial ended and the owner left"), "the request is not in the list");
+  }],
+  ["organizations: an Engineer asks to delete from the row", {}, "organizations", async (host, api) => {
+    await press(host, "Manage", 1);
+    await press(host, "Ask to delete…");
+    await fill(host, "textarea", "The trial ended and the owner left");
+    await press(host, "Ask a second Engineer");
+    must(mutationsSent(api).some(c => /requestApproval/.test(c.query) && c.variables.input.action === "DELETE_ORGANIZATION"), "did not send the request");
+    must(text(host).includes("Request sent. Another Engineer approves or rejects it on Approvals"), "does not say it was sent");
+  }],
+  ["organizations: an Engineer moves a ring and back", {}, "organizations", async (host, api) => {
+    await press(host, "Manage");
+    await fill(host, 'select[id^="ring-"]', "2");
+    await press(host, "Save ring");
+    must(api.fixtures.organizations[0].ring === 2 && text(host).includes("Ring 2 saved."), "the ring did not change");
+    await fill(host, 'select[id^="ring-"]', "0");
+    await press(host, "Save ring");
+    must(api.fixtures.organizations[0].ring === 0, "the ring did not go back");
+  }],
+];
+
 async function main() {
   let failures = 0;
   const run = async (label, element, expect) => { if (!(await visit(label, element, expect))) failures++; };
@@ -202,7 +406,7 @@ async function main() {
   api = await startApi({empty: true});
   const EMPTY_SHOWS = {
     "overview": "The queues could not be read, so the number of dead-letter messages is unknown.",
-    "organizations": "There are no organizations yet", "app-releases": "The release bucket is not readable", "reference-data": "There are no organizations yet",
+    "organizations": "There are no organizations yet", "provisioning": "No operation has been queued yet.", "releases": "No organization has a built schema yet.", "backups": "No organization holds data yet.", "approvals": "Nobody has asked for a deletion or a restore yet.", "app-releases": "The release bucket is not readable", "reference-data": "There are no organizations yet",
     "sync": "The local API has no queues to read.", "jobs": "The admin API reports no scheduled jobs.", "security-events": "There are no organizations yet",
     "audit": "Nobody is on the team yet", "console-settings": "Nobody is on the team yet",
   };
@@ -224,6 +428,9 @@ async function main() {
     [`org-${FIXTURE_ORG.slug}-sync`, ["syncSummary"], "Reception PC"], [`org-${FIXTURE_ORG.slug}-sync`, ["devices"], "ROW_VERSION_STALE"], [`org-${FIXTURE_ORG.slug}-sync`, ["syncFailures"], "Reception PC"],
     ["jobs", ["jobRuns"], "reminder-due-scan"],
     ["security-events", ["securitySummary"], "Role changed from MANAGER to CLINIC_ADMIN."], ["security-events", ["securityEvents"], "Events in 24 hours"],
+    ["provisioning", ["provisioning"], "Build schema"], ["provisioning", ["operations"], "Required"],
+    ["releases", ["operations"], "Schema versions"], ["backups", ["backups"], "Peepal Tree Pet Clinic"],
+    ["approvals", ["approvals"], "Ask to delete an organization"], ["approvals", ["organizations"], "Old Mill Vets"],
     ["app-releases", ["overview"], "5.2.1"], ["app-releases", ["appReleases"], "The fixture API was told to fail appReleases"],
   ];
   for (const [name, failOnly, kept] of PARTIAL) {
@@ -233,9 +440,12 @@ async function main() {
   api.options.failOnly = null;
 
   console.log("\n— api mode: a failed Load more keeps the rows already shown —");
-  for (const [name, field, kept] of [["sync", "devices", "Reception PC"], ["jobs", "jobRuns", "jr-first"], ["security-events", "securityEvents", "Role changed from MANAGER to CLINIC_ADMIN."], [`org-${FIXTURE_ORG.slug}-sync`, "syncFailures", "ROW_VERSION_STALE"]]) {
+  for (const [name, field, kept] of [["releases", "operations", "Peepal Tree Pet Clinic"], ["sync", "devices", "Reception PC"], ["jobs", "jobRuns", "jr-first"], ["security-events", "securityEvents", "Role changed from MANAGER to CLINIC_ADMIN."], [`org-${FIXTURE_ORG.slug}-sync`, "syncFailures", "ROW_VERSION_STALE"]]) {
     if (!(await loadMoreFails(api, name, field, kept === "jr-first" ? "QueryCanceled" : kept))) failures++;
   }
+
+  console.log("\n— api mode: changes, filled in and sent —");
+  for (const [label, options, route, steps] of CHANGES) if (!(await scenario(label, options, route, steps))) failures++;
 
   console.log("\n— before the app: sign-in, no access, unreachable, bad config —");
   const gate = async (label, options, needle, onArrival) => {

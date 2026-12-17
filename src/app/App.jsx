@@ -17,6 +17,7 @@ import BillingPage from "../features/billing/ui/BillingPage.jsx";
 import SubscriptionsPage from "../features/subscriptions/ui/SubscriptionsPage.jsx";
 import PlansPage from "../features/plans/ui/PlansPage.jsx";
 import AuditPage from "../features/audit/ui/AuditPage.jsx";
+import ApprovalsPage from "../features/approvals/ui/ApprovalsPage.jsx";
 import SettingsPage from "../features/settings/ui/SettingsPage.jsx";
 import ConfigurationPage from "../features/configuration/ui/ConfigurationPage.jsx";
 import AnnouncementsPage from "../features/announcements/ui/AnnouncementsPage.jsx";
@@ -47,6 +48,7 @@ const ROUTES = {
   "subscriptions": SubscriptionsPage,
   "plans": PlansPage,
   "audit": AuditPage,
+  "approvals": ApprovalsPage,
   "console-settings": SettingsPage,
   "configuration": ConfigurationPage,
   "announcements": AnnouncementsPage,

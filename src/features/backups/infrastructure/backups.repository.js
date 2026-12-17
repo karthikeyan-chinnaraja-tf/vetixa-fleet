@@ -1,39 +1,35 @@
-// backups.repository.js — mock adapter. Dump records come from the nightly job; snapshots from RDS.
-import {ORGS} from "../../../shared/infrastructure/mockAdminApi.js";
+// backups.repository.js — the backups each organization has, their restore tests, and asking to restore one.
+// The admin API in api mode; backups.sample.js in sample mode.
+import {adminApi, isSampleMode} from "../../../shared/infrastructure/adminApi.js";
+import {requestApproval} from "../../../shared/infrastructure/approvals.js";
+import {sampleBackups} from "./backups.sample.js";
 
-const DUMP_INFO = {
-  NW: {at: "02:03", size: "410 MB", took: "58s", ageHours: 5}, MV: {at: "02:04", size: "640 MB", took: "1m 31s", ageHours: 5},
-  HP: {at: "02:14", size: "212 MB", took: "34s", ageHours: 5}, SA: {at: "02:06", size: "280 MB", took: "41s", ageHours: 5},
-  CP: {at: "02:07", size: "96 MB", took: "15s", ageHours: 5}, BV: {at: "02:08", size: "330 MB", took: "47s", ageHours: 5},
-  RA: {at: "02:21", size: "810 MB", took: "2m 12s", ageHours: 5, retried: true}, WV: {at: "02:10", size: "170 MB", took: "26s", ageHours: 5},
-  CC: {at: "02:10", size: "80 MB", took: "12s", ageHours: 5}, IA: {at: "yesterday 02:11", size: "390 MB", took: "—", ageHours: 29},
-  LV: {at: "02:12", size: "540 MB", took: "1m 14s", ageHours: 5}, FH: {at: "02:13", size: "4 MB", took: "2s", ageHours: 5},
-};
+const BACKUP_FIELDS = "id kind status location sizeBytes sha256 tableCount rowCount errorMessage startedAt finishedAt restoreTest { id status tablesCompared rowsCompared mismatches errorMessage startedAt finishedAt }";
+export const BACKUP_OVERVIEW_QUERY = `query FleetBackupOverview {
+  backupOverview { organizationId organizationName status lastBackup { ${BACKUP_FIELDS} } lastSuccessAt lastPassedRestoreTestAt }
+}`;
+export const BACKUPS_QUERY = `query FleetBackups($organizationId: ID!) { backups(organizationId: $organizationId) { ${BACKUP_FIELDS} } }`;
 
-const RESTORES = [
-  {what: "Restore drill", target: "org_sunrise into a scratch schema", source: "Nightly dump", when: "12 days ago", took: "6m 20s", result: "Passed", by: "a.menon"},
-  {what: "Partial restore", target: "org_maplevet · 3 deleted clients", source: "Nightly dump", when: "5 weeks ago", took: "18m", result: "Done", by: "r.kulkarni"},
-  {what: "Point-in-time drill", target: "pg-prod-02 to a temporary instance", source: "PITR", when: "2 months ago", took: "47m", result: "Passed", by: "r.kulkarni"},
-];
+const count = n => (typeof n === "number" ? n : null);
 
-const LEVELS = [
-  {name: "One org's data is damaged", how: "Dump, or point in time through a temporary copy", loss: "24h or 5 min", back: "10 min or 1 hr"},
-  {name: "A bad release hits every org", how: "Point-in-time restore of the instance", loss: "5 min", back: "about 1 hr"},
-  {name: "Instance or zone failure", how: "Restore from the latest snapshot", loss: "5 min", back: "about 1 hr"},
-  {name: "Region failure", how: "Cross-region copy in ap-south-2", loss: "24h", back: "several hours"},
-];
+export const mapRestoreTest = t => ({
+  id: t.id, status: t.status, tables: count(t.tablesCompared), rows: count(t.rowsCompared), mismatches: count(t.mismatches),
+  error: t.errorMessage || "", startedAt: t.startedAt, finishedAt: t.finishedAt || null,
+});
 
-const BACKUP_KPIS = [
-  {label: "Instance snapshot", value: "02:00", sub: "today · succeeded", tone: "ok"},
-  {label: "Point in time", value: "7", unit: "days", sub: "latest restorable 4 min ago", tone: "ok"},
-  {label: "Schema dumps", value: "39", sub: "of 40 last night · 1 missed", tone: "warn"},
-  {label: "Cross-region copy", value: "02:41", sub: "ap-south-2 · succeeded", tone: "ok"},
-  {label: "Last restore drill", value: "12", unit: "days", sub: "ago · passed · due every 30", tone: "ok"},
-];
+export const mapBackup = b => ({
+  id: b.id, kind: b.kind, status: b.status, location: b.location || "", sizeBytes: count(b.sizeBytes), sha256: b.sha256 || "",
+  tables: count(b.tableCount), rows: count(b.rowCount), error: b.errorMessage || "", startedAt: b.startedAt, finishedAt: b.finishedAt || null,
+  restoreTest: b.restoreTest ? mapRestoreTest(b.restoreTest) : null,
+});
+
+export const mapBackupOverview = o => ({
+  organizationId: o.organizationId, organization: o.organizationName, status: o.status,
+  lastBackup: o.lastBackup ? mapBackup(o.lastBackup) : null, lastSuccessAt: o.lastSuccessAt || null, lastPassedTestAt: o.lastPassedRestoreTestAt || null,
+});
 
 export const backupsRepository = {
-  load: () => ({
-    dumps: ORGS.map(o => ({code: o.code, name: o.name, color: o.color, schema: o.schema, ...DUMP_INFO[o.code]})),
-    RESTORES, LEVELS, BACKUP_KPIS,
-  }),
+  load: async () => (isSampleMode() ? sampleBackups() : {source: "api", orgs: (await adminApi.query(BACKUP_OVERVIEW_QUERY)).backupOverview.map(mapBackupOverview)}),
+  backups: async organizationId => (await adminApi.query(BACKUPS_QUERY, {organizationId})).backups.map(mapBackup),
+  requestRestore: (organizationId, backupId, reason) => requestApproval({action: "RESTORE_ORGANIZATION", organizationId, backupId, reason}),
 };

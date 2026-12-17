@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {REMOTE_START, remoteReducer, PAGED_START, pagedReducer} from "../src/shared/application/useRemote.js";
+import {ACTION_START, actionReducer} from "../src/shared/application/useAction.js";
 
 const run = (reducer, start, actions) => actions.reduce(reducer, start);
 const page = (ids, nextCursor = null) => ({items: ids.map(id => ({id})), nextCursor});
@@ -79,4 +80,21 @@ test("paged: a failed first page shows the error and no rows; a reload starts ov
   assert.deepEqual(failed.items, []);
   const ready = pagedReducer(PAGED_START, {type: "ready", page: page(["a"], "1")});
   assert.deepEqual(pagedReducer(ready, {type: "load"}), PAGED_START);
+});
+
+test("an update replaces what is shown only once there is something to replace", () => {
+  const ready = remoteReducer(REMOTE_START, {type: "ready", data: {n: 1}});
+  assert.deepEqual(remoteReducer(ready, {type: "update", fn: d => ({n: d.n + 1})}), {status: "ready", data: {n: 2}, error: null});
+  assert.deepEqual(remoteReducer(REMOTE_START, {type: "update", fn: () => ({n: 9})}), REMOTE_START);
+});
+
+test("a change: idle, running, then done with the answer or error with the refusal; running twice is one run", () => {
+  assert.deepEqual(ACTION_START, {status: "idle", error: null, result: null});
+  const running = actionReducer(ACTION_START, {type: "run"});
+  assert.equal(running.status, "running");
+  assert.equal(actionReducer(running, {type: "run"}), running);
+  assert.deepEqual(actionReducer(running, {type: "done", result: 1}), {status: "done", error: null, result: 1});
+  const error = new Error("no");
+  assert.deepEqual(actionReducer(running, {type: "fail", error}), {status: "error", error, result: null});
+  assert.deepEqual(actionReducer(actionReducer(running, {type: "fail", error}), {type: "reset"}), ACTION_START);
 });

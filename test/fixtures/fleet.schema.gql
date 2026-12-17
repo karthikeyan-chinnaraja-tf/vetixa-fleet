@@ -4,6 +4,8 @@ roles, and the only API that may read across organizations. Nothing here is call
 clinic-app token, and no field in schema.gql is callable with a Fleet token.
 
 Every query is readable by all three Fleet roles. A mutation says who may call it.
+A mutation marked "fresh sign-in" refuses a session older than 15 minutes with FORBIDDEN and
+details.reason REAUTH_REQUIRED: sign in again, then repeat it.
 """
 schema {
   query: Query
@@ -25,11 +27,16 @@ enum FleetStaffStatus {
   DISABLED
 }
 
-"""One organization has one schema. PROVISIONING and SUSPENDED arrive with the tenant catalog."""
+"""
+One organization has one schema. PROVISIONING: listed, not yet opened to its clinics.
+SUSPENDED is recorded and shown; the clinic API does not refuse a suspended organization yet.
+DELETED: its sign-ins no longer work; the schema is kept until it is purged by hand.
+"""
 enum FleetOrganizationStatus {
   LIVE
   PROVISIONING
   SUSPENDED
+  DELETED
 }
 
 type FleetMe {
@@ -69,6 +76,14 @@ type FleetOrganization {
   patientCount: Int!
   """When the newest audit event was written. Null if there is none."""
   lastActivityAt: AWSDateTime
+  """Migration ring. 0 receives a migration first, 2 last."""
+  ring: Int!
+  ownerEmail: String
+  """False until the schema is built. Every count is 0 until then."""
+  schemaReady: Boolean!
+  liveAt: AWSDateTime
+  suspendedAt: AWSDateTime
+  suspendedReason: String
 }
 
 type FleetClinicGroup {
@@ -485,6 +500,210 @@ type FleetOverview {
   organizations: [FleetOverviewOrganization!]!
 }
 
+enum FleetOperationKind {
+  """Build a new organization's schema and its starter data."""
+  PROVISION
+  """Bring one organization's schema up to the newest migration file."""
+  MIGRATE
+}
+
+enum FleetOperationStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+"""Queued work a background runner carries out. It starts within five minutes of being queued."""
+type FleetOperation {
+  id: ID!
+  kind: FleetOperationKind!
+  status: FleetOperationStatus!
+  organizationId: ID
+  organizationName: String
+  ring: Int
+  """What the runner is doing now, or did last."""
+  step: String
+  filesApplied: Int!
+  """The failing file, statement number and the database's own message. Never the statement."""
+  errorMessage: String
+  requestedByEmail: String
+  requestedAt: AWSDateTime!
+  startedAt: AWSDateTime
+  finishedAt: AWSDateTime
+}
+
+input FleetOperationFilter {
+  organizationId: ID
+  kind: FleetOperationKind
+  status: FleetOperationStatus
+}
+
+type FleetOperationPage {
+  items: [FleetOperation!]!
+  nextCursor: String
+}
+
+type FleetGoLiveGate {
+  """schema-built, owner-invited, owner-signed-in, first-clinic, device-reported, backup-taken or medicines-loaded."""
+  id: String!
+  label: String!
+  """A required gate blocks go-live. The others are advice."""
+  required: Boolean!
+  passed: Boolean!
+  detail: String
+}
+
+type FleetProvisioning {
+  organization: FleetOrganization!
+  """The newest build of this organization. Null for one that existed before Fleet listed it."""
+  operation: FleetOperation
+  filesTotal: Int!
+  gates: [FleetGoLiveGate!]!
+  """Every required gate has passed and the organization is still PROVISIONING."""
+  canGoLive: Boolean!
+}
+
+input FleetProvisionInput {
+  name: String!
+  """3 to 30 lower-case letters and digits, starting with a letter. Fixed for life: it names the schema and the file storage prefix."""
+  code: String!
+  ownerName: String!
+  ownerEmail: String!
+  """0 to 2. Defaults to 2, the last ring."""
+  ring: Int
+}
+
+"""Shown once. Fleet does not keep the password and cannot show it again; inviting again issues a new one."""
+type FleetOwnerInvite {
+  organizationId: ID!
+  email: String!
+  temporaryPassword: String!
+}
+
+type FleetSchemaVersion {
+  organizationId: ID!
+  organizationName: String!
+  schemaName: String!
+  ring: Int!
+  status: FleetOrganizationStatus!
+  filesApplied: Int!
+  filesPending: Int!
+  """The schema existed before Fleet listed it, so its files are recorded as applied without having been run by Fleet."""
+  baseline: Boolean!
+  lastAppliedAt: AWSDateTime
+  lastOperation: FleetOperation
+}
+
+type FleetMigrationRing {
+  ring: Int!
+  organizationCount: Int!
+  behindCount: Int!
+  """Why this ring cannot be migrated now. Null when it can, or when nothing in it is behind."""
+  blockedReason: String
+}
+
+type FleetMigrations {
+  filesTotal: Int!
+  newestFile: String
+  rings: [FleetMigrationRing!]!
+  organizations: [FleetSchemaVersion!]!
+}
+
+enum FleetBackupStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+enum FleetRestoreTestStatus {
+  RUNNING
+  PASSED
+  FAILED
+}
+
+"""A backup restored into an empty database and compared, table by table, with what was backed up."""
+type FleetRestoreTest {
+  id: ID!
+  status: FleetRestoreTestStatus!
+  tablesCompared: Int
+  rowsCompared: Float
+  mismatches: Int
+  errorMessage: String
+  startedAt: AWSDateTime!
+  finishedAt: AWSDateTime
+}
+
+type FleetBackup {
+  id: ID!
+  """NIGHTLY or MANUAL."""
+  kind: String!
+  status: FleetBackupStatus!
+  """Where the file is. Fleet shows it and cannot download it."""
+  location: String
+  sizeBytes: Float
+  sha256: String
+  tableCount: Int
+  rowCount: Float
+  errorMessage: String
+  startedAt: AWSDateTime!
+  finishedAt: AWSDateTime
+  """The newest restore test of this backup."""
+  restoreTest: FleetRestoreTest
+}
+
+type FleetOrganizationBackups {
+  organizationId: ID!
+  organizationName: String!
+  status: FleetOrganizationStatus!
+  lastBackup: FleetBackup
+  lastSuccessAt: AWSDateTime
+  lastPassedRestoreTestAt: AWSDateTime
+}
+
+enum FleetApprovalAction {
+  DELETE_ORGANIZATION
+  RESTORE_ORGANIZATION
+}
+
+enum FleetApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  """The approved action has been carried out."""
+  EXECUTED
+  """Nobody decided it, or carried it out, within 24 hours."""
+  EXPIRED
+}
+
+"""A request that needs a second person. The person who asked can never be the one who decides."""
+type FleetApproval {
+  id: ID!
+  action: FleetApprovalAction!
+  status: FleetApprovalStatus!
+  organizationId: ID!
+  organizationName: String!
+  backupId: ID
+  reason: String!
+  requestedByEmail: String!
+  requestedAt: AWSDateTime!
+  decidedByEmail: String
+  decidedAt: AWSDateTime
+  decisionNote: String
+  executedAt: AWSDateTime
+  expiresAt: AWSDateTime!
+  """The caller is an Engineer, did not make the request, and it is still pending."""
+  canDecide: Boolean!
+}
+
+input FleetApprovalInput {
+  action: FleetApprovalAction!
+  organizationId: ID!
+  reason: String!
+  """Required for RESTORE_ORGANIZATION: the backup to restore."""
+  backupId: ID
+}
+
 type Query {
   me: FleetMe!
   team: [FleetStaffMember!]!
@@ -508,9 +727,49 @@ type Query {
   securitySummary(organizationId: ID!): FleetSecuritySummary!
   """Most recent first."""
   securityEvents(filter: FleetSecurityEventFilter!, page: FleetPageInput): FleetSecurityEventPage!
+  provisioning(organizationId: ID!): FleetProvisioning!
+  """Most recently requested first."""
+  operations(filter: FleetOperationFilter, page: FleetPageInput): FleetOperationPage!
+  migrations: FleetMigrations!
+  """One row per organization that holds data."""
+  backupOverview: [FleetOrganizationBackups!]!
+  """Newest first, at most 50."""
+  backups(organizationId: ID!): [FleetBackup!]!
+  """Newest first, at most 100. Without a status, every request."""
+  approvals(status: FleetApprovalStatus): [FleetApproval!]!
 }
 
 type Mutation {
   """Any Fleet role, for the caller's own settings only."""
   savePreferences(preferences: AWSJSON!): FleetMe!
+
+  """Ops and Engineer. Lists the organization and queues the build of its schema."""
+  provisionOrganization(input: FleetProvisionInput!): FleetProvisioning!
+  """Ops and Engineer. Only after a failed build; the half-built schema is dropped and built again."""
+  retryProvisioning(organizationId: ID!): FleetProvisioning!
+  """
+  Ops and Engineer, while the organization is being set up. Creates the owner's sign-in, or issues a
+  new temporary password. Once live, the owner resets their own password from the sign-in page.
+  """
+  inviteOrganizationOwner(organizationId: ID!): FleetOwnerInvite!
+  """Ops and Engineer. Refused while a required go-live gate has not passed."""
+  markOrganizationLive(organizationId: ID!): FleetOrganization!
+  """Engineer. Refused for a deleted organization."""
+  setOrganizationRing(organizationId: ID!, ring: Int!): FleetOrganization!
+  """Ops and Engineer, fresh sign-in."""
+  suspendOrganization(organizationId: ID!, reason: String!): FleetOrganization!
+  """Ops and Engineer, fresh sign-in."""
+  resumeOrganization(organizationId: ID!, reason: String!): FleetOrganization!
+  """
+  Engineer, fresh sign-in. Queues one MIGRATE per organization of the ring that is behind.
+  Refused while an organization of an earlier ring is behind.
+  """
+  runMigrations(ring: Int!, reason: String!): [FleetOperation!]!
+  """Engineer, fresh sign-in, a reason."""
+  requestApproval(input: FleetApprovalInput!): FleetApproval!
+  """
+  Engineer, fresh sign-in, and never the person who made the request. Approving a deletion
+  carries it out at once. Approving a restore allows the restore tool to run it within 24 hours.
+  """
+  decideApproval(id: ID!, approve: Boolean!, note: String): FleetApproval!
 }

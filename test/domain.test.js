@@ -7,7 +7,14 @@ import {statusFromDaysLate, SUB_STATUS, LIFECYCLE} from "../src/shared/domain/su
 import {MODULES, menuFor, itemById, sectionOf} from "../src/shared/ui/shell/navigation.js";
 import {toApiFilter, EMPTY_FILTER, teamKpis} from "../src/features/audit/domain/audit.rules.js";
 import {resolvePreferences, PREFERENCES, ROLES, PERMISSIONS, can} from "../src/features/settings/domain/settings.rules.js";
-import {stateChips, filterOrganizations, organizationTotals} from "../src/features/organizations/domain/organizations.rules.js";
+import {stateChips, filterOrganizations, organizationTotals, actionsFor, replaceRow} from "../src/features/organizations/domain/organizations.rules.js";
+import {formProblems, formReady, schemaNameFor, defaultOrganization, splitGates, buildSummary, provisioningActions, EMPTY_FORM} from "../src/features/provisioning/domain/provisioning.rules.js";
+import {ringState, canRunRing, schemaState, migrationKpis} from "../src/features/releases/domain/releases.rules.js";
+import {restoreTestState, bytesLabel, overviewRowTone as backupRowTone, backupKpis, canAskRestore, backupKind} from "../src/features/backups/domain/backups.rules.js";
+import {approvalChips, filterApprovals, timeLeft, nextStep, approveLabel, replaceApproval, deletableOrganizations} from "../src/features/approvals/domain/approvals.rules.js";
+import {roleAtLeast, canDo, ACTION_ROLE, NEEDS_FRESH_SIGN_IN} from "../src/shared/domain/fleetRoles.js";
+import {reasonProblem, actionProblem, needsFreshSignIn, MIN_REASON} from "../src/shared/domain/actions.js";
+import {orgStatus, operationStatus, approvalStatus, approvalAction, ringLabel} from "../src/shared/domain/tenancy.js";
 import {rolloutLabel, sizeLabel, shortHash, channelLabel, versionTag} from "../src/features/app-releases/domain/app-releases.rules.js";
 import {num, plural} from "../src/shared/domain/numbers.js";
 import {DEVICE_STATES, deviceState, deviceRowTone, syncKpis, deviceStateChips, versionChoices, versionShares, EMPTY_DEVICE_FILTER, THRESHOLDS_NOTE} from "../src/shared/domain/deviceState.js";
@@ -107,7 +114,7 @@ test("non-payment: day 30 restricts, nothing is ever read-only, and lateness alo
 });
 
 const DEFERRED = ["dataimport", "health", "incidents", "messages", "support", "adoption", "cost"];
-const WIRED = ["overview", "orgs", "orgdetail", "sync", "jobs", "security", "audit", "refdata", "appreleases", "settings"];
+const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "releases", "backups", "audit", "approvals", "refdata", "appreleases", "settings"];
 const menuIds = (mode, active) => menuFor(mode, active).flatMap(g => g.items.map(it => it.id));
 
 test("the seven deferred screens are not in the menu in either mode, and are still known pages", () => {
@@ -117,7 +124,7 @@ test("the seven deferred screens are not in the menu in either mode, and are sti
   assert.equal(sectionOf(menuFor("api"), "incidents").section, "Monitoring", "a deferred page opened by its address still has a section");
 });
 
-test("exactly the ten wired pages are marked as reading the API", () => {
+test("exactly the wired pages are marked as reading the API", () => {
   assert.deepEqual(MODULES.flatMap(g => g.items).filter(it => it.wired).map(it => it.id).sort(), [...WIRED].sort());
 });
 
@@ -349,4 +356,154 @@ test("fleet overview: dead-letter messages read as unknown when the queues could
   const unknown = kpi({totals, deadLetters: null}, "Dead-letter messages");
   assert.deepEqual([unknown.value, unknown.sub, unknown.tone], ["Unknown", "the queues could not be read", "warn"]);
   assert.equal(kpi({totals, deadLetters: 2}, "Organizations").sub, "5 clinics · 43 staff");
+});
+
+test("roles: Viewer < Ops < Engineer, and an unknown role can do nothing", () => {
+  assert.ok(roleAtLeast("ENGINEER", "OPS") && roleAtLeast("OPS", "OPS") && roleAtLeast("VIEWER", "VIEWER"));
+  assert.ok(!roleAtLeast("VIEWER", "OPS") && !roleAtLeast("OPS", "ENGINEER") && !roleAtLeast(null, "VIEWER") && !roleAtLeast("ROOT", "VIEWER"));
+  assert.ok(!roleAtLeast("ENGINEER", "NOBODY"));
+});
+
+test("roles: each change has the role the admin API's handler map gives it", () => {
+  assert.deepEqual(Object.entries(ACTION_ROLE).filter(([, r]) => r === "OPS").map(([a]) => a).sort(), ["inviteOwner", "markLive", "provision", "resume", "retryProvisioning", "suspend"]);
+  assert.deepEqual(Object.entries(ACTION_ROLE).filter(([, r]) => r === "ENGINEER").map(([a]) => a).sort(), ["decideApproval", "requestApproval", "runMigrations", "setRing"]);
+  assert.ok(canDo("OPS", "suspend") && !canDo("OPS", "setRing") && !canDo("VIEWER", "provision") && canDo("ENGINEER", "decideApproval"));
+  assert.equal(canDo("ENGINEER", "dropEverything"), false);
+  assert.deepEqual(NEEDS_FRESH_SIGN_IN, ["suspend", "resume", "runMigrations", "requestApproval", "decideApproval"]);
+});
+
+test("a reason is at least 10 characters once trimmed", () => {
+  assert.equal(MIN_REASON, 10);
+  assert.match(reasonProblem("   short   "), /at least 10 characters/);
+  assert.match(reasonProblem(""), /at least 10/);
+  assert.equal(reasonProblem("0123456789"), null);
+  assert.match(reasonProblem("x".repeat(1001)), /under 1,000/);
+});
+
+test("a refused change: an old sign-in, a second person, a role, a conflict", () => {
+  const err = (code, details, message = "m") => ({code, details, message, requestId: "r"});
+  assert.ok(needsFreshSignIn(err("FORBIDDEN", {reason: "REAUTH_REQUIRED"})));
+  assert.ok(!needsFreshSignIn(err("FORBIDDEN", {requiredRole: "OPS"})));
+  assert.equal(actionProblem(err("FORBIDDEN", {reason: "REAUTH_REQUIRED"})).title, "Sign in again to do this");
+  assert.equal(actionProblem(err("FORBIDDEN", {reason: "SECOND_PERSON_REQUIRED"})).title, "A second Engineer must decide this");
+  assert.equal(actionProblem(err("FORBIDDEN", null)).title, "Your role does not allow this");
+  assert.deepEqual(actionProblem(err("CONFLICT", null, "Only a live organization can be suspended.")), {title: "Not done", text: "Only a live organization can be suspended.", code: "CONFLICT"});
+  assert.equal(actionProblem(null).code, "INTERNAL");
+});
+
+test("tenancy words: statuses the API may add later are shown by their own name", () => {
+  assert.deepEqual(orgStatus("DELETED"), {tone: "idle", label: "Deleted"});
+  assert.equal(orgStatus("ARCHIVED").label, "ARCHIVED");
+  assert.equal(operationStatus("FAILED").tone, "crit");
+  assert.equal(approvalStatus("EXECUTED").label, "Carried out");
+  assert.equal(approvalAction("RESTORE_ORGANIZATION"), "Restore organization");
+  assert.equal(ringLabel(0), "Ring 0");
+});
+
+test("organizations: what a person may change depends on the role and the organization's status", () => {
+  const as = role => action => canDo(role, action);
+  const live = {status: "LIVE"}, suspended = {status: "SUSPENDED"}, deleted = {status: "DELETED"};
+  assert.deepEqual(actionsFor(live, as("ENGINEER")), {setRing: true, suspend: true, resume: false, requestDelete: true, any: true, engineerOnly: false});
+  assert.deepEqual(actionsFor(suspended, as("OPS")), {setRing: false, suspend: false, resume: true, requestDelete: false, any: true, engineerOnly: true});
+  assert.equal(actionsFor(live, as("VIEWER")).any, false);
+  assert.equal(actionsFor(deleted, as("ENGINEER")).any, false, "nothing is changed on a deleted organization");
+  assert.equal(actionsFor({state: "live"}, as("ENGINEER")).any, false, "a sample row has no status and allows nothing");
+  assert.deepEqual(stateChips([{state: "deleted"}]).map(c => c.id), ["all", "live", "provisioning", "suspended", "deleted"]);
+  const page = {source: "api", total: 2, rows: [{id: "a", ring: 0}, {id: "b", ring: 1}]};
+  assert.deepEqual(replaceRow(page, {id: "b", ring: 2}).rows, [{id: "a", ring: 0}, {id: "b", ring: 2}]);
+});
+
+test("provisioning: the new organization form checks what the API checks", () => {
+  const good = {name: "Brightwater Vets", code: "brightwater", ownerName: "Sneha Iyer", ownerEmail: "sneha@brightwater.in", ring: "2"};
+  assert.deepEqual(formProblems(good), {});
+  assert.ok(formReady(good));
+  assert.deepEqual(Object.keys(formProblems(EMPTY_FORM)).sort(), ["code", "name", "ownerEmail", "ownerName"]);
+  for (const code of ["ab", "1abc", "Brightwater", "bright-water", "a".repeat(31)]) assert.ok(formProblems({...good, code}).code, code);
+  assert.equal(formProblems({...good, code: "platform"}).code, "That code is reserved.");
+  assert.ok(formProblems({...good, ownerEmail: "sneha@"}).ownerEmail);
+  assert.equal(schemaNameFor("brightwater"), "org_brightwater");
+  assert.equal(schemaNameFor("Bright"), "");
+});
+
+test("provisioning: the page opens on the first organization still being set up", () => {
+  assert.equal(defaultOrganization([{id: "a", status: "LIVE"}, {id: "b", status: "PROVISIONING"}]), "b");
+  assert.equal(defaultOrganization([{id: "a", status: "DELETED"}, {id: "b", status: "LIVE"}]), "b");
+  assert.equal(defaultOrganization([]), "");
+});
+
+test("provisioning: the build in words, and what each role may do to it", () => {
+  const org = {status: "PROVISIONING", schemaReady: false, owner: "o@x.in"};
+  const failed = {organization: org, operation: {status: "FAILED", step: "Applying migration files", filesApplied: 11}, filesTotal: 52, gates: [], canGoLive: false};
+  assert.deepEqual(buildSummary(failed), {tone: "crit", label: "Failed", text: "Applying migration files · 11 of 52 migration files applied"});
+  assert.equal(buildSummary({...failed, operation: null, organization: {...org, schemaReady: true}}).label, "Not built by Fleet");
+  assert.equal(buildSummary({...failed, operation: {status: "QUEUED", filesApplied: 0}}).text, "Waiting for the background runner.");
+  const can = role => action => canDo(role, action);
+  assert.deepEqual(provisioningActions(failed, can("OPS")), {retry: true, invite: false, markLive: false, readOnly: false});
+  assert.deepEqual(provisioningActions(failed, can("VIEWER")), {retry: false, invite: false, markLive: false, readOnly: true});
+  const ready = {organization: {...org, schemaReady: true}, operation: {status: "SUCCEEDED"}, filesTotal: 52, gates: [], canGoLive: true};
+  assert.deepEqual(provisioningActions(ready, can("ENGINEER")), {retry: false, invite: true, markLive: true, readOnly: false});
+  assert.equal(provisioningActions({...ready, organization: {...ready.organization, owner: ""}}, can("OPS")).invite, false, "no owner email, no invite");
+  assert.equal(provisioningActions({...ready, organization: {...ready.organization, status: "LIVE"}}, can("ENGINEER")).invite, false, "a live owner resets their own password");
+  const gates = splitGates([{required: true, passed: true}, {required: true, passed: false}, {required: false, passed: true}]);
+  assert.deepEqual([gates.required.length, gates.requiredPassed, gates.advice.length, gates.advicePassed], [2, 1, 1, 1]);
+});
+
+test("migrations: a ring is empty, current, behind and ready, or waiting for an earlier ring", () => {
+  assert.equal(ringState({organizations: 0, behind: 0, blockedReason: ""}).label, "Empty");
+  assert.equal(ringState({organizations: 3, behind: 0, blockedReason: ""}).label, "Current");
+  assert.deepEqual(ringState({organizations: 3, behind: 1, blockedReason: "Ring 0 is not finished"}), {tone: "warn", label: "Waiting", text: "Ring 0 is not finished"});
+  assert.equal(ringState({organizations: 3, behind: 2, blockedReason: ""}).text, "2 of 3 behind. Ready to run.");
+  const can = role => action => canDo(role, action);
+  assert.ok(canRunRing({behind: 1, blockedReason: ""}, can("ENGINEER")));
+  assert.ok(!canRunRing({behind: 1, blockedReason: ""}, can("OPS")));
+  assert.ok(!canRunRing({behind: 1, blockedReason: "x"}, can("ENGINEER")));
+  assert.ok(!canRunRing({behind: 0, blockedReason: ""}, can("ENGINEER")));
+});
+
+test("migrations: a schema's state follows its newest migration first, then what is pending", () => {
+  assert.equal(schemaState({pending: 1, lastOperation: {status: "FAILED"}}).label, "Failed");
+  assert.equal(schemaState({pending: 1, lastOperation: {status: "QUEUED"}}).label, "Queued");
+  assert.equal(schemaState({pending: 2, lastOperation: {status: "SUCCEEDED"}}).label, "Behind");
+  assert.equal(schemaState({pending: 0, lastOperation: null}).label, "Current");
+  const kpis = migrationKpis({filesTotal: 52, newestFile: "51_x.sql", schemas: [{pending: 0, lastOperation: null}, {pending: 1, lastOperation: {status: "FAILED"}}]});
+  assert.deepEqual(kpis.map(k => k.value), ["52", "1", "1", "1"]);
+});
+
+test("backups: restore tests, sizes, and which organizations are marked", () => {
+  assert.equal(restoreTestState(null).label, "Not tested");
+  assert.equal(restoreTestState({status: "PASSED"}).label, "Test passed");
+  assert.equal(restoreTestState({status: "FAILED", mismatches: 2}).label, "Test failed · 2 mismatches");
+  assert.equal(restoreTestState({status: "FAILED", mismatches: null}).label, "Test failed");
+  assert.deepEqual([bytesLabel(429916160), bytesLabel(2048), bytesLabel(null), bytesLabel(2147483648)], ["410.0 MB", "2 KB", "", "2.0 GB"]);
+  assert.deepEqual([backupKind("NIGHTLY"), backupKind("MANUAL"), backupKind("WEEKLY")], ["Nightly", "By hand", "WEEKLY"]);
+  assert.equal(backupRowTone({lastSuccessAt: null, lastBackup: null}), "crit");
+  assert.equal(backupRowTone({lastSuccessAt: "x", lastBackup: {status: "FAILED"}}), "warn");
+  assert.equal(backupRowTone({lastSuccessAt: "x", lastBackup: {status: "SUCCEEDED"}}), null);
+  assert.deepEqual(backupKpis([{lastSuccessAt: null, lastPassedTestAt: null, lastBackup: null}, {lastSuccessAt: "x", lastPassedTestAt: "y", lastBackup: {status: "FAILED"}}]).map(k => k.value), ["2", "1", "1", "1", "1"]);
+  const can = role => action => canDo(role, action);
+  assert.ok(canAskRestore({status: "SUCCEEDED"}, can("ENGINEER")));
+  assert.ok(!canAskRestore({status: "FAILED"}, can("ENGINEER")));
+  assert.ok(!canAskRestore({status: "SUCCEEDED"}, can("OPS")));
+});
+
+test("approvals: chips count each status, and the time left on a pending request", () => {
+  const list = [{id: 1, status: "PENDING"}, {id: 2, status: "PENDING"}, {id: 3, status: "EXECUTED"}];
+  assert.deepEqual(approvalChips(list).map(c => [c.id, c.n]), [["all", 3], ["PENDING", 2], ["APPROVED", 0], ["EXECUTED", 1], ["REJECTED", 0], ["EXPIRED", 0]]);
+  assert.deepEqual(filterApprovals(list, "EXECUTED").map(a => a.id), [3]);
+  const now = Date.parse("2026-12-10T10:00:00.000Z");
+  assert.equal(timeLeft("2026-12-11T09:00:00.000Z", now), "23 hr left");
+  assert.equal(timeLeft("2026-12-10T10:30:00.000Z", now), "30 min left");
+  assert.equal(timeLeft("2026-12-10T09:00:00.000Z", now), "expired");
+});
+
+test("approvals: what happens next is said from the action and the status", () => {
+  const del = {action: "DELETE_ORGANIZATION", organization: "Lakeside", requestedBy: "me@x"};
+  assert.match(nextStep({...del, status: "PENDING", canDecide: false}, "me@x"), /The person who asked can never decide/);
+  assert.match(nextStep({...del, status: "PENDING", canDecide: true}, "you@x"), /Waiting for you/);
+  assert.match(nextStep({...del, status: "EXECUTED"}), /the schema and its data are kept/);
+  assert.match(nextStep({action: "RESTORE_ORGANIZATION", status: "APPROVED"}), /npm run org:restore/);
+  assert.equal(approveLabel(del), "Approve and delete now");
+  assert.deepEqual(replaceApproval([{id: 1, s: "a"}], {id: 2, s: "b"}).map(a => a.id), [2, 1]);
+  assert.deepEqual(replaceApproval([{id: 1, s: "a"}], {id: 1, s: "b"}), [{id: 1, s: "b"}]);
+  assert.deepEqual(deletableOrganizations([{status: "LIVE"}, {status: "DELETED"}]), [{status: "LIVE"}]);
 });

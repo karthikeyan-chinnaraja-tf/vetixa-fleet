@@ -4,10 +4,11 @@ export const STATE = {
   provisioning: {tone: "info", label: "Onboarding"},
   suspended: {tone: "warn", label: "Suspended"},
   churned: {tone: "idle", label: "Churned"},
+  deleted: {tone: "idle", label: "Deleted"},
   unknown: {tone: "idle", label: "Unknown"},
 };
 
-const CHIP_ORDER = ["live", "provisioning", "suspended", "churned", "unknown"];
+const CHIP_ORDER = ["live", "provisioning", "suspended", "deleted", "churned", "unknown"];
 
 // Filter chips: All, then one per state. A state nobody is in shows only if it is one the API can return.
 export function stateChips(rows) {
@@ -37,3 +38,22 @@ export function organizationTotals(rows) {
     staff: sum("staff"), clients: has("clients") ? sum("clients") : null, patients: has("patients") ? sum("patients") : null,
   };
 }
+
+// The changes the signed-in person may make to one organization. can(action) comes from their Fleet role.
+export function actionsFor(row, can) {
+  const status = row.status;
+  const open = !!status && status !== "DELETED";
+  const out = {
+    setRing: open && can("setRing"),
+    suspend: status === "LIVE" && can("suspend"),
+    resume: status === "SUSPENDED" && can("resume"),
+    requestDelete: open && can("requestApproval"),
+  };
+  out.any = out.setRing || out.suspend || out.resume || out.requestDelete;
+  // What an Ops person does not get, said once in the panel.
+  out.engineerOnly = open && !can("setRing") && can("suspend");
+  return out;
+}
+
+// After the API answers a change with the organization, its row is replaced and the rest stay.
+export const replaceRow = (page, row) => ({...page, rows: page.rows.map(r => (r.id === row.id ? row : r))});
