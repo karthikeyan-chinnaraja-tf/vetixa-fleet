@@ -4,7 +4,8 @@ import {adminApi, isSampleMode, AdminApiError} from "../../../shared/infrastruct
 import {loadOrganizations, mapOrganization, ORGANIZATION_FIELDS} from "../../../shared/infrastructure/organizationsDirectory.js";
 import {loadAuditEvents} from "../../../shared/infrastructure/auditEvents.js";
 import {loadSyncSummary, loadDevices, loadSyncFailures} from "../../../shared/infrastructure/deviceSync.js";
-import {loadSettings} from "../../../shared/infrastructure/fleetSettings.js";
+import {loadSettings, setSettingOverride} from "../../../shared/infrastructure/fleetSettings.js";
+import {loadFlags, setFlagOverride} from "../../../shared/infrastructure/featureFlags.js";
 import {loadSupportSessions} from "../../../shared/infrastructure/supportSessions.js";
 import {findOrgBySlug} from "../../../shared/domain/orgIdentity.js";
 import {SAMPLE_DETAIL, SAMPLE_BUNDLE} from "./org-detail.sample.js";
@@ -56,6 +57,10 @@ export const orgDetailRepository = {
   syncFailures: (organizationId, cursor) => loadSyncFailures(organizationId, cursor),
   settings: () => loadSettings(),
   supportSessions: organizationId => loadSupportSessions(organizationId),
+  // Flags and settings, and this organization's own values for them.
+  flags: () => loadFlags(false),
+  flagOverride: (key, organizationId, enabled, reason) => setFlagOverride(key, organizationId, enabled, reason),
+  settingOverride: (key, organizationId, value, reason) => setSettingOverride(key, organizationId, value, reason),
   // The tabs the API cannot fill yet read this in sample mode. It is never shown in api mode.
   sample: () => SAMPLE_BUNDLE,
 };

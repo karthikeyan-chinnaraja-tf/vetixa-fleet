@@ -75,7 +75,7 @@ export function ClinicsCard({detail, right}) {
   );
 }
 
-export function LiveOverview({detail, clinicsHref, syncHref}) {
+export function LiveOverview({detail, clinicsHref, syncHref, flagsHref}) {
   const o = detail.org;
   const state = ORG_STATE[o.state] || ORG_STATE.unknown;
   return (
@@ -101,7 +101,8 @@ export function LiveOverview({detail, clinicsHref, syncHref}) {
             <CardHead icon="gauge" title="Health and usage" caption="Nothing here is estimated"/>
             <KvRows rows={[
               ["Devices and sync", <a key="sync" href={syncHref} style={{fontSize: 11.5}}>On the devices and sync tab</a>],
-              ...["Uptime and latency", "Schema version", "Storage and message use", "Feature flags"].map(k => [k, <NotMeasured key={k}/>]),
+              ["Feature flags", <a key="flags" href={flagsHref} style={{fontSize: 11.5}}>On the flags tab</a>],
+              ...["Uptime and latency", "Schema version", "Storage and message use"].map(k => [k, <NotMeasured key={k}/>]),
             ]}/>
           </Card>
         </div>

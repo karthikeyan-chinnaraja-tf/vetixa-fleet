@@ -133,7 +133,9 @@ const SHOWS = {
   "org-northgate": "org_north_gate",
   "org-northgate-sync": "No device in this organization has reported yet.",
 };
-const orgTabShows = name => (name.endsWith("-clinics") ? "Lakeside Exotics Kochi" : name.endsWith("-audit") ? "Audit log" : name.endsWith("-sync") ? "ROW_VERSION_STALE" : "Lakeside Veterinary Group");
+const ORG_TAB_SHOWS = {clinics: "Lakeside Exotics Kochi", audit: "The owner says a vaccination reminder never went out", sync: "ROW_VERSION_STALE",
+  flags: "Trial agreed with the owner in writing", config: "A 24-hour hospital; we want to hear within a day"};
+const orgTabShows = name => ORG_TAB_SHOWS[name.split("-").pop()] || "Lakeside Veterinary Group";
 // Text that must never reach a page that reads the API: the sample numbers of the design.
 const SAMPLE_ONLY = {
   "overview": ["Service health", "Data-quality checks", "Recent ops activity", "Harborview Pet Care", "p95"],
@@ -590,6 +592,37 @@ const CHANGES = [
     must(api.calls.some(c => /supportSessions/.test(c.query) && c.variables.organizationId === "8b3f4e5d-6c7b-4081-ac9d-1e2f3a4b5c6d"), "did not ask for one organization");
     must(text(host).includes("Sync failures on the reception PC") && !text(host).includes("A receptionist cannot see a client's patients"), "shows another organization's sessions");
   }],
+  ["organization flags: what each flag gives this organization and why; an Engineer overrides one", {}, `org-${FIXTURE_ORG.slug}-flags`, async (host, api) => {
+    must(text(host).includes("Ring 0 is in the flag's rollout."), "does not say a ring turned a flag on");
+    must(text(host).includes("An override for this organization."), "does not say an override decided a flag");
+    must(!text(host).includes("legacy_rx_sheet"), "an archived flag is listed");
+    await press(host, "Override…", 1);
+    await fill(host, "#of-visit_v2_flow-value", "off");
+    await fill(host, "#of-visit_v2_flow-reason", "The owner wants the old visit flow until March");
+    await press(host, "Save the override");
+    const sent = mutationsSent(api).find(c => /setFlagOverride/.test(c.query));
+    must(sent && sent.variables.key === "visit_v2_flow" && sent.variables.enabled === false && sent.variables.organizationId === FIXTURE_ORG.id, "did not send the override");
+    must(text(host).includes("The owner wants the old visit flow until March"), "the override is not shown");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["organization configuration: Ops reads; an Engineer gives the organization its own value", {role: "OPS"}, `org-${FIXTURE_ORG.slug}-config`, async host => {
+    must(text(host).includes("Giving this organization its own value needs the Engineer role."), "no role line");
+    must(text(host).includes("This organization's own value"), "does not say where a value comes from");
+    must(!buttonsNamed(host, "Give it its own value…").length, "Ops is offered a change");
+  }],
+  ["organization configuration: an Engineer sets and removes its own value", {}, `org-${FIXTURE_ORG.slug}-config`, async (host, api) => {
+    must(text(host).includes("The same for every organization: it is changed on Configuration."), "a setting with no per-organization value is not marked");
+    await press(host, "Give it its own value…");
+    await fill(host, '[id="os-sync.behindAfterMinutes-value"]', "30");
+    await fill(host, '[id="os-sync.behindAfterMinutes-reason"]', "A busy hospital wants to know sooner");
+    await press(host, "Save its value");
+    must(api.fixtures.settings[2].overrides.some(o => o.organizationId === FIXTURE_ORG.id && o.value === 30), "the value was not saved");
+    must(text(host).includes("30 minutes here."), "does not say the new value");
+    await press(host, "Remove…", 1);
+    await fill(host, '[id="os-sync.behindAfterMinutes-rm-reason"]', "Back to the fleet value now");
+    await press(host, "Remove its value");
+    must(!api.fixtures.settings[2].overrides.length, "the value was not removed");
+  }],
 ];
 
 async function main() {
@@ -654,6 +687,7 @@ async function main() {
     ["configuration", ["fleetSwitches"], "Clinics open six days a week"], ["configuration", ["settings"], "Outbound reminders"],
     ["announcements", ["organizations"], "Maintenance on Saturday night"], ["data-requests", ["organizations"], "DR-0003"],
     ["audit", ["supportSessions"], "Clinic audit log"], [`org-${FIXTURE_ORG.slug}-audit`, ["supportSessions"], "Audit log"],
+    [`org-${FIXTURE_ORG.slug}-flags`, ["featureFlags"], "Lakeside Veterinary Group"], [`org-${FIXTURE_ORG.slug}-config`, ["settings"], "Lakeside Veterinary Group"],
   ];
   for (const [name, failOnly, kept] of PARTIAL) {
     api.options.failOnly = failOnly;

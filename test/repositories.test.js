@@ -990,3 +990,15 @@ test("support sessions: open with a reason within the longest allowed, look up a
   useFixtureApi({role: "VIEWER"});
   assert.equal((await auditRepository.open(ORG_A, "The owner says a reminder never went out", 15).then(() => null, e => e)).code, "FORBIDDEN");
 });
+
+test("organization tabs: the active flags and the settings, and this organization's own values set from there", async () => {
+  useFixtureApi();
+  const flags = await orgDetailRepository.flags();
+  assert.deepEqual(flags.map(f => [f.key, f.archived]), [["ai_form_drafts", false], ["reminder_sms", false], ["visit_v2_flow", false]]);
+  const flag = await orgDetailRepository.flagOverride("visit_v2_flow", ORG_A, false, "The owner wants the old flow");
+  assert.deepEqual(flag.overrides.map(o => [o.organizationId, o.enabled]), [[ORG_A, false]]);
+  const setting = await orgDetailRepository.settingOverride("sync.behindAfterMinutes", ORG_A, 30, "A busy hospital wants to know sooner");
+  assert.deepEqual(setting.overrides.map(o => [o.organizationId, o.value]), [[ORG_A, 30]]);
+  useFixtureApi({role: "OPS"});
+  assert.equal((await orgDetailRepository.flagOverride("visit_v2_flow", ORG_A, true, "Ops may not do this").then(() => null, e => e)).code, "FORBIDDEN");
+});

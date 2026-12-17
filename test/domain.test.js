@@ -28,7 +28,7 @@ import {queueRowTone, queuesCaption} from "../src/features/sync/domain/sync.rule
 import {severityOf, eventRowTone, EMPTY_EVENT_FILTER, hasEventFilter, toEventFilter, securityKpis, typeShares} from "../src/features/security-events/domain/security-events.rules.js";
 import {lookReasons, needsALook, overviewRowTone, overviewChips, filterOverview, overviewKpis} from "../src/features/overview/domain/overview.rules.js";
 import {referenceTotals} from "../src/features/reference-data/domain/reference-data.rules.js";
-import {statusTone, statusLabel, WIRED_TABS} from "../src/features/org-detail/domain/org-detail.rules.js";
+import {statusTone, statusLabel, WIRED_TABS, orgFlags, orgFlagWhy, orgFlagCounts} from "../src/features/org-detail/domain/org-detail.rules.js";
 
 const ORGS = [
   {id: "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b", code: "lakeside"},
@@ -199,7 +199,7 @@ test("reference totals and clinic status pills", () => {
   assert.deepEqual(referenceTotals({datasets: [{rows: 5, clinicAdded: 1}, {rows: 7, clinicAdded: 0}], pendingCount: 2}), {datasets: 2, rows: 12, clinicAdded: 1, pending: 2});
   assert.deepEqual([statusTone("ACTIVE"), statusTone("PENDING"), statusTone("INACTIVE"), statusTone("SOMETHING_NEW")], ["ok", "info", "idle", "idle"]);
   assert.deepEqual([statusLabel("PENDING_SETUP"), statusLabel(null)], ["pending setup", "unknown"]);
-  assert.deepEqual(WIRED_TABS, ["overview", "clinics", "sync", "audit"]);
+  assert.deepEqual(WIRED_TABS, ["overview", "clinics", "sync", "config", "flags", "audit"]);
 });
 
 // ---- Phase 2: telemetry ----
@@ -684,4 +684,19 @@ test("support sessions: lengths up to the setting, organizations with data, reco
   const now = Date.parse("2026-12-17T10:00:00Z");
   assert.deepEqual(["2026-12-17T10:14:10Z", "2026-12-17T11:30:00Z", "2026-12-17T09:00:00Z"].map(iso => minutesLeft(iso, now)), ["15 min left", "1 hr 30 min left", "ending now"]);
   assert.ok(isMine({staff: "a@x"}, "a@x") && !isMine({staff: "a@x"}, "b@x") && !isMine({staff: "a@x"}, null));
+});
+
+test("an organization's flags: what each gives it and why, archived flags left out", () => {
+  const org = {id: "o-a", ring: 1};
+  const flags = [
+    {key: "a", archived: false, defaultEnabled: false, rolloutRing: 1, overrides: []},
+    {key: "b", archived: false, defaultEnabled: true, rolloutRing: 0, overrides: []},
+    {key: "c", archived: false, defaultEnabled: false, rolloutRing: null, overrides: [{organizationId: "o-a", enabled: true}]},
+    {key: "d", archived: false, defaultEnabled: false, rolloutRing: null, overrides: []},
+    {key: "e", archived: true, defaultEnabled: true, rolloutRing: null, overrides: []},
+  ];
+  const rows = orgFlags(flags, org);
+  assert.deepEqual(rows.map(r => [r.flag.key, r.on, r.source]), [["a", true, "ring"], ["b", true, "default"], ["c", true, "override"], ["d", false, "default"]]);
+  assert.deepEqual(rows.map(r => orgFlagWhy(r, org)), ["Ring 1 is in the flag's rollout.", "Ring 1 is outside the rollout, so the default applies.", "An override for this organization.", "The flag's default."]);
+  assert.deepEqual(orgFlagCounts(rows), {on: 3, overrides: 1, total: 4});
 });

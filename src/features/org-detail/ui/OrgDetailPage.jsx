@@ -1,4 +1,5 @@
-// OrgDetailPage.jsx — one organization. The header, Overview, Clinics, Devices and sync, and Audit read the admin API.
+// OrgDetailPage.jsx — one organization. The header, Overview, Clinics, Devices and sync, Configuration, Flags and
+// Audit read the admin API.
 // The other tabs have no API yet: against a real API they say so, and in sample mode they show the design's sample.
 import React from "react";
 import {C, FONT_SANS, FI, Pill, OrgMark, Mono, btnLine, btnTerra, FleetShell, navigate, Remote, LaterPhase} from "../../../shared/ui/index.js";
@@ -11,6 +12,7 @@ import {OrgSampleOverview} from "./OrgSampleOverview.jsx";
 import {SampleUsersCard, SampleAddClinic, DevicesSyncTab, OrgFlagsTab, OrgUsageTab, SampleOrgAccess} from "./OrgTabs.jsx";
 import {OrgSubscriptionTab} from "./OrgSubscriptionTab.jsx";
 import {OrgConfigTab} from "./OrgConfigTab.jsx";
+import {OrgFlagsLive, OrgConfigLive} from "./OrgControlsTabs.jsx";
 
 const TABS = [
   {id: "overview", label: "Overview", icon: "grid"},
@@ -26,8 +28,6 @@ const TABS = [
 // What each tab without an API will show, and what the backend has to provide first.
 const LATER = {
   subscription: {icon: "calendar", title: "Subscription", body: "Billing is recorded by hand for now. Pricing is one flat price per clinic per month with unlimited staff; the amount is not decided.", needs: "a place to record invoices and payments for an organization."},
-  config: {icon: "gear", title: "Configuration", body: "This organization's own settings and any override of a fleet-wide value.", needs: "platform settings and per-organization overrides."},
-  flags: {icon: "flag", title: "Feature flags", body: "Which flags are on for this organization and why.", needs: "flags and overrides in the platform schema."},
   usage: {icon: "coin", title: "Usage", body: "Storage, SMS and WhatsApp use. Quotas are soft limits and clinical work is never blocked.", needs: "per-organization message and storage counts."},
 };
 
@@ -82,7 +82,7 @@ function TabStrip({tab, setTab}) {
 
 function TabBody({detail, tab, orgKey}) {
   const sample = detail.source === "sample";
-  if (tab === "overview") return sample ? <OrgSampleOverview/> : <LiveOverview detail={detail} clinicsHref={`#${routeOf(orgKey, "clinics")}`} syncHref={`#${routeOf(orgKey, "sync")}`}/>;
+  if (tab === "overview") return sample ? <OrgSampleOverview/> : <LiveOverview detail={detail} clinicsHref={`#${routeOf(orgKey, "clinics")}`} syncHref={`#${routeOf(orgKey, "sync")}`} flagsHref={`#${routeOf(orgKey, "flags")}`}/>;
   if (tab === "clinics") {
     if (!sample) return <ClinicsCard detail={detail}/>;
     return (
@@ -93,6 +93,8 @@ function TabBody({detail, tab, orgKey}) {
     );
   }
   if (tab === "sync" && !sample) return <OrgSyncTab detail={detail}/>;
+  if (tab === "flags" && !sample) return <OrgFlagsLive detail={detail}/>;
+  if (tab === "config" && !sample) return <OrgConfigLive detail={detail}/>;
   if (tab === "audit") {
     return (
       <React.Fragment>
