@@ -10,7 +10,7 @@ import {money, subscriptionState, standingState} from "../../../shared/domain/co
 import {useSetSubscription, useCancelSubscription} from "../application/useSubscriptions.js";
 import {standingChips, filterStandings, standingKpis} from "../domain/subscriptions.rules.js";
 
-const GRID = "minmax(160px,1.4fr) 96px 92px 50px 100px 86px minmax(118px,0.9fr) 56px 92px 92px 58px";
+const GRID = "minmax(160px,1.4fr) 96px 92px 50px 100px 86px minmax(104px,0.8fr) 58px 112px 84px 58px";
 const COLS = [{label: "Organization"}, {label: "Subscription"}, {label: "Per clinic", right: true}, {label: "Clinics", right: true}, {label: "Monthly", right: true},
   {label: "Trial ends"}, {label: "Open invoices", right: true}, {label: "Overdue", right: true}, {label: "Restricted since"}, {label: "Suspended"}, {label: "", right: true}];
 const Quiet = ({children}) => <span className="fl-nw" style={{fontSize: 11, color: C.muted}}>{children}</span>;
