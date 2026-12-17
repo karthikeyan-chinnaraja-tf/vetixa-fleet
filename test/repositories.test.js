@@ -5,6 +5,7 @@ import {useFixtureApi, useSampleMode} from "./support/withFixtureApi.js";
 import {FIXTURE_ORG} from "./fixtures/fleetFixtures.js";
 import {organizationsRepository} from "../src/features/organizations/infrastructure/organizations.repository.js";
 import {actionProblem} from "../src/shared/domain/actions.js";
+import {releasesRepository} from "../src/features/releases/infrastructure/releases.repository.js";
 import {provisioningRepository, toProvisionInput} from "../src/features/provisioning/infrastructure/provisioning.repository.js";
 import {orgDetailRepository} from "../src/features/org-detail/infrastructure/org-detail.repository.js";
 import {auditRepository} from "../src/features/audit/infrastructure/audit.repository.js";
@@ -625,4 +626,43 @@ test("operations: most recent first, 25 at a time, filtered by kind", async () =
   assert.equal(second.nextCursor, null);
   await provisioningRepository.operations({kind: ""}, null);
   assert.deepEqual(api.calls[2].variables, {page: {limit: 25}}, "an empty filter is not sent");
+});
+
+test("migrations: the files, three rings, and one row per built schema with its newest migration", async () => {
+  useFixtureApi();
+  const m = await releasesRepository.load();
+  assert.equal(m.source, "api");
+  assert.deepEqual([m.filesTotal, m.newestFile], [52, "51_reminder_snooze.sql"]);
+  assert.deepEqual(m.rings, [
+    {ring: 0, organizations: 1, behind: 1, blockedReason: ""},
+    {ring: 1, organizations: 1, behind: 1, blockedReason: "Ring 0 is not finished: Lakeside Veterinary Group still behind."},
+    {ring: 2, organizations: 0, behind: 0, blockedReason: ""},
+  ]);
+  assert.deepEqual(m.schemas.map(x => [x.organization, x.schema, x.ring, x.applied, x.pending, x.baseline, x.lastOperation && x.lastOperation.status]), [
+    ["Lakeside Veterinary Group", "org_lakeside", 0, 50, 2, true, "SUCCEEDED"],
+    ["Peepal Tree Pet Clinic", "org_peepal_tree", 1, 51, 1, false, "FAILED"],
+  ]);
+  assert.match(m.schemas[1].lastOperation.error, /already exists/);
+  assert.ok(!m.schemas.some(x => x.organization === "North Gate Animal Hospital"), "a schema that is not built is not listed");
+  useSampleMode();
+  assert.equal((await releasesRepository.load()).source, "sample");
+});
+
+test("migrations: running a ring queues one migration per organization behind; a ring behind an earlier one is refused", async () => {
+  const api = useFixtureApi();
+  const blocked = await releasesRepository.runRing(1, "Ship the reminder snooze column").then(() => null, e => e);
+  assert.deepEqual([blocked.code, blocked.message], ["CONFLICT", "Ring 0 is not finished: Lakeside Veterinary Group still behind."]);
+  const queued = await releasesRepository.runRing(0, "Ship the reminder snooze column");
+  assert.deepEqual(queued.map(o => [o.kind, o.status, o.organization, o.ring]), [["MIGRATE", "QUEUED", "Lakeside Veterinary Group", 0]]);
+  assert.deepEqual(api.calls.at(-1).variables, {ring: 0, reason: "Ship the reminder snooze column"});
+  assert.equal((await releasesRepository.runRing(0, "Ship the reminder snooze column").then(() => null, e => e)).code, "CONFLICT", "nothing left to queue");
+  assert.equal((await releasesRepository.operations(null)).items[0].status, "QUEUED");
+});
+
+test("migrations: Ops may not run a ring, and an old sign-in is refused", async () => {
+  useFixtureApi({role: "OPS"});
+  assert.equal((await releasesRepository.runRing(0, "Ship the reminder snooze column").then(() => null, e => e)).code, "FORBIDDEN");
+  useFixtureApi({reauth: true});
+  const old = await releasesRepository.runRing(0, "Ship the reminder snooze column").then(() => null, e => e);
+  assert.deepEqual(old.details, {reason: "REAUTH_REQUIRED"});
 });

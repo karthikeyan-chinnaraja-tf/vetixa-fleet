@@ -9,6 +9,7 @@ import {toApiFilter, EMPTY_FILTER, teamKpis} from "../src/features/audit/domain/
 import {resolvePreferences, PREFERENCES, ROLES, PERMISSIONS, can} from "../src/features/settings/domain/settings.rules.js";
 import {stateChips, filterOrganizations, organizationTotals, actionsFor, replaceRow} from "../src/features/organizations/domain/organizations.rules.js";
 import {formProblems, formReady, schemaNameFor, defaultOrganization, splitGates, buildSummary, provisioningActions, EMPTY_FORM} from "../src/features/provisioning/domain/provisioning.rules.js";
+import {ringState, canRunRing, schemaState, migrationKpis} from "../src/features/releases/domain/releases.rules.js";
 import {roleAtLeast, canDo, ACTION_ROLE, NEEDS_FRESH_SIGN_IN} from "../src/shared/domain/fleetRoles.js";
 import {reasonProblem, actionProblem, needsFreshSignIn, MIN_REASON} from "../src/shared/domain/actions.js";
 import {orgStatus, operationStatus, approvalStatus, approvalAction, ringLabel} from "../src/shared/domain/tenancy.js";
@@ -111,7 +112,7 @@ test("non-payment: day 30 restricts, nothing is ever read-only, and lateness alo
 });
 
 const DEFERRED = ["dataimport", "health", "incidents", "messages", "support", "adoption", "cost"];
-const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "audit", "refdata", "appreleases", "settings"];
+const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "releases", "audit", "refdata", "appreleases", "settings"];
 const menuIds = (mode, active) => menuFor(mode, active).flatMap(g => g.items.map(it => it.id));
 
 test("the seven deferred screens are not in the menu in either mode, and are still known pages", () => {
@@ -442,4 +443,25 @@ test("provisioning: the build in words, and what each role may do to it", () => 
   assert.equal(provisioningActions({...ready, organization: {...ready.organization, owner: ""}}, can("OPS")).invite, false, "no owner email, no invite");
   const gates = splitGates([{required: true, passed: true}, {required: true, passed: false}, {required: false, passed: true}]);
   assert.deepEqual([gates.required.length, gates.requiredPassed, gates.advice.length, gates.advicePassed], [2, 1, 1, 1]);
+});
+
+test("migrations: a ring is empty, current, behind and ready, or waiting for an earlier ring", () => {
+  assert.equal(ringState({organizations: 0, behind: 0, blockedReason: ""}).label, "Empty");
+  assert.equal(ringState({organizations: 3, behind: 0, blockedReason: ""}).label, "Current");
+  assert.deepEqual(ringState({organizations: 3, behind: 1, blockedReason: "Ring 0 is not finished"}), {tone: "warn", label: "Waiting", text: "Ring 0 is not finished"});
+  assert.equal(ringState({organizations: 3, behind: 2, blockedReason: ""}).text, "2 of 3 behind. Ready to run.");
+  const can = role => action => canDo(role, action);
+  assert.ok(canRunRing({behind: 1, blockedReason: ""}, can("ENGINEER")));
+  assert.ok(!canRunRing({behind: 1, blockedReason: ""}, can("OPS")));
+  assert.ok(!canRunRing({behind: 1, blockedReason: "x"}, can("ENGINEER")));
+  assert.ok(!canRunRing({behind: 0, blockedReason: ""}, can("ENGINEER")));
+});
+
+test("migrations: a schema's state follows its newest migration first, then what is pending", () => {
+  assert.equal(schemaState({pending: 1, lastOperation: {status: "FAILED"}}).label, "Failed");
+  assert.equal(schemaState({pending: 1, lastOperation: {status: "QUEUED"}}).label, "Queued");
+  assert.equal(schemaState({pending: 2, lastOperation: {status: "SUCCEEDED"}}).label, "Behind");
+  assert.equal(schemaState({pending: 0, lastOperation: null}).label, "Current");
+  const kpis = migrationKpis({filesTotal: 52, newestFile: "51_x.sql", schemas: [{pending: 0, lastOperation: null}, {pending: 1, lastOperation: {status: "FAILED"}}]});
+  assert.deepEqual(kpis.map(k => k.value), ["52", "1", "1", "1"]);
 });

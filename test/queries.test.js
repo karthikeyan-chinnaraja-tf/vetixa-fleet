@@ -17,6 +17,7 @@ import {JOBS_QUERY, JOB_RUNS_QUERY} from "../src/features/jobs/infrastructure/jo
 import {SECURITY_SUMMARY_QUERY, SECURITY_EVENTS_QUERY} from "../src/features/security-events/infrastructure/security-events.repository.js";
 import {SET_RING, SUSPEND, RESUME} from "../src/features/organizations/infrastructure/organizations.repository.js";
 import {PROVISIONING_QUERY, PROVISION, RETRY_PROVISIONING, INVITE_OWNER, MARK_LIVE} from "../src/features/provisioning/infrastructure/provisioning.repository.js";
+import {MIGRATIONS_QUERY, RUN_MIGRATIONS} from "../src/features/releases/infrastructure/releases.repository.js";
 import {REQUEST_APPROVAL} from "../src/shared/infrastructure/approvals.js";
 import {OPERATIONS_QUERY} from "../src/shared/infrastructure/operations.js";
 import {SETTINGS_QUERY, SAVE_PREFERENCES as SETTINGS_SAVE} from "../src/features/settings/infrastructure/settings.repository.js";
@@ -30,7 +31,7 @@ const DOCUMENTS = {
   ORGANIZATION_CHOICES_QUERY, ORGANIZATION_CLINICS_QUERY, OVERVIEW_QUERY, DEVICE_VERSIONS_QUERY, SYNC_SUMMARY_QUERY, DEVICES_QUERY, SYNC_FAILURES_QUERY, QUEUES_QUERY,
   JOBS_QUERY, JOB_RUNS_QUERY, SECURITY_SUMMARY_QUERY, SECURITY_EVENTS_QUERY,
   SET_RING, SUSPEND, RESUME, REQUEST_APPROVAL, OPERATIONS_QUERY,
-  PROVISIONING_QUERY, PROVISION, RETRY_PROVISIONING, INVITE_OWNER, MARK_LIVE,
+  PROVISIONING_QUERY, PROVISION, RETRY_PROVISIONING, INVITE_OWNER, MARK_LIVE, MIGRATIONS_QUERY, RUN_MIGRATIONS,
 };
 
 for (const [name, document] of Object.entries(DOCUMENTS)) {
@@ -44,9 +45,9 @@ test("the app only uses fields the SDL has, and every root field it calls is lis
   for (const document of Object.values(DOCUMENTS)) for (const s of parseOperation(document).selections) roots.add(s.name);
   for (const name of roots) assert.ok([...sdlRoots("Query"), ...sdlRoots("Mutation")].includes(name), name);
   assert.deepEqual([...roots].sort(), [
-    "activity", "appReleases", "auditEvents", "dataAccessEvents", "devices", "inviteOrganizationOwner", "jobRuns", "jobs", "markOrganizationLive", "me", "operations",
+    "activity", "appReleases", "auditEvents", "dataAccessEvents", "devices", "inviteOrganizationOwner", "jobRuns", "jobs", "markOrganizationLive", "me", "migrations", "operations",
     "organization", "organizations", "overview", "provisionOrganization", "provisioning", "queues",
-    "referenceData", "requestApproval", "resumeOrganization", "retryProvisioning", "savePreferences", "securityEvents", "securitySummary", "setOrganizationRing", "suspendOrganization",
+    "referenceData", "requestApproval", "resumeOrganization", "retryProvisioning", "runMigrations", "savePreferences", "securityEvents", "securitySummary", "setOrganizationRing", "suspendOrganization",
     "syncFailures", "syncSummary", "team",
   ]);
 });

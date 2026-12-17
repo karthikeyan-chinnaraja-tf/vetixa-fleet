@@ -19,7 +19,7 @@ import {createFixtureApi, LOCAL_CONFIG} from "../test/support/fixtureApi.js";
 import {FIXTURE_ORG} from "../test/fixtures/fleetFixtures.js";
 
 const SDL = readFileSync("test/fixtures/fleet.schema.gql", "utf8");
-const WIRED = ["overview", "organizations", "provisioning", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings"];
+const WIRED = ["overview", "organizations", "provisioning", "releases", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings"];
 const ORG_ROUTES = orgRouteNames(FIXTURE_ORG.slug);
 // An organization that is still being set up: no clinics, no devices, nothing reported.
 const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync"];
@@ -114,6 +114,7 @@ const SHOWS = {
   "overview": "Counted 10 Dec 2026",
   "organizations": "Lakeside Veterinary Group",
   "provisioning": "relation \"clinic_groups\" does not exist",
+  "releases": "Ring 0 is not finished: Lakeside Veterinary Group still behind.",
   "sync": "Reception PC",
   "jobs": "Every day at 00:30 UTC",
   "security-events": "Role changed from MANAGER to CLINIC_ADMIN.",
@@ -130,6 +131,7 @@ const orgTabShows = name => (name.endsWith("-clinics") ? "Lakeside Exotics Kochi
 const SAMPLE_ONLY = {
   "overview": ["Service health", "Data-quality checks", "Recent ops activity", "Harborview Pet Care", "p95"],
   "provisioning": ["Brightwater", "Fernhill", "Alderway", "Draft saved"],
+  "releases": ["0148", "org_harborview", "Pause run", "Run next ring"],
   "sync": ["Server pipeline", "Why pushes were rejected", "Heartbeat contract", "Harborview"],
   "jobs": ["dunning-reminders", "Next up", "What every job must do"],
   "security-events": ["Failed sign-ins by org", "Thresholds", "What Fleet can do to a user", "Lockouts 24h", "Dubai"],
@@ -274,6 +276,26 @@ const CHANGES = [
     await press(host, "I have passed it on");
     must(!text(host).includes("Fx7!tempPass-2026"), "the password is still shown");
   }],
+  ["migrations: Ops reads the rings and is told who runs them", {role: "OPS"}, "releases", async host => {
+    must(text(host).includes("Running migrations needs the Engineer role."), "no role line");
+    must(!buttonsNamed(host, "Run ring 0…").length, "Ops is offered a run");
+  }],
+  ["migrations: an Engineer runs ring 0 with a reason", {}, "releases", async (host, api) => {
+    must(!buttonsNamed(host, "Run ring 1…").length, "a waiting ring can be run");
+    await press(host, "Run ring 0…");
+    await fill(host, "#ring-run-0-reason", "Ship the reminder snooze column");
+    await press(host, "Queue 1 migration");
+    must(mutationsSent(api).some(c => /runMigrations/.test(c.query) && c.variables.ring === 0), "did not send the run");
+    must(text(host).includes("Queued 1 migration for ring 0."), "does not say what was queued");
+    must(text(host).includes("Queued"), "the schema does not show its queued migration");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["migrations: an old sign-in reads sign in again", {reauth: true}, "releases", async host => {
+    await press(host, "Run ring 0…");
+    await fill(host, "#ring-run-0-reason", "Ship the reminder snooze column");
+    await press(host, "Queue 1 migration");
+    must(alerts(host).some(a => a.includes("Sign in again to do this")), "does not ask to sign in again");
+  }],
   ["organizations: an Engineer moves a ring and back", {}, "organizations", async (host, api) => {
     await press(host, "Manage");
     await fill(host, 'select[id^="ring-"]', "2");
@@ -315,7 +337,7 @@ async function main() {
   api = await startApi({empty: true});
   const EMPTY_SHOWS = {
     "overview": "The queues could not be read, so the number of dead-letter messages is unknown.",
-    "organizations": "There are no organizations yet", "provisioning": "No operation has been queued yet.", "app-releases": "The release bucket is not readable", "reference-data": "There are no organizations yet",
+    "organizations": "There are no organizations yet", "provisioning": "No operation has been queued yet.", "releases": "No organization has a built schema yet.", "app-releases": "The release bucket is not readable", "reference-data": "There are no organizations yet",
     "sync": "The local API has no queues to read.", "jobs": "The admin API reports no scheduled jobs.", "security-events": "There are no organizations yet",
     "audit": "Nobody is on the team yet", "console-settings": "Nobody is on the team yet",
   };
@@ -338,6 +360,7 @@ async function main() {
     ["jobs", ["jobRuns"], "reminder-due-scan"],
     ["security-events", ["securitySummary"], "Role changed from MANAGER to CLINIC_ADMIN."], ["security-events", ["securityEvents"], "Events in 24 hours"],
     ["provisioning", ["provisioning"], "Build schema"], ["provisioning", ["operations"], "Required"],
+    ["releases", ["operations"], "Schema versions"],
     ["app-releases", ["overview"], "5.2.1"], ["app-releases", ["appReleases"], "The fixture API was told to fail appReleases"],
   ];
   for (const [name, failOnly, kept] of PARTIAL) {
@@ -347,7 +370,7 @@ async function main() {
   api.options.failOnly = null;
 
   console.log("\n— api mode: a failed Load more keeps the rows already shown —");
-  for (const [name, field, kept] of [["sync", "devices", "Reception PC"], ["jobs", "jobRuns", "jr-first"], ["security-events", "securityEvents", "Role changed from MANAGER to CLINIC_ADMIN."], [`org-${FIXTURE_ORG.slug}-sync`, "syncFailures", "ROW_VERSION_STALE"]]) {
+  for (const [name, field, kept] of [["releases", "operations", "Peepal Tree Pet Clinic"], ["sync", "devices", "Reception PC"], ["jobs", "jobRuns", "jr-first"], ["security-events", "securityEvents", "Role changed from MANAGER to CLINIC_ADMIN."], [`org-${FIXTURE_ORG.slug}-sync`, "syncFailures", "ROW_VERSION_STALE"]]) {
     if (!(await loadMoreFails(api, name, field, kept === "jr-first" ? "QueryCanceled" : kept))) failures++;
   }
 

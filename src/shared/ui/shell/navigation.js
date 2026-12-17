@@ -23,7 +23,7 @@ export const MODULES = [
     item("security", "Security events", "shield", "#security-events", {count: 3, accent: "red", ...wired}),
   ]},
   {section: "Maintenance", about: "Changes you roll out", short: "Maintain", icon: "rocket", items: [
-    item("releases", "Migrations", "rocket", "#releases", {count: 1, accent: "red"}),
+    item("releases", "Migrations", "rocket", "#releases", {count: 1, accent: "red", ...wired}),
     item("appreleases", "App releases", "monitor", "#app-releases", wired),
     item("backups", "Backups & restore", "database", "#backups"),
     item("refdata", "Reference data", "layers", "#reference-data", wired),

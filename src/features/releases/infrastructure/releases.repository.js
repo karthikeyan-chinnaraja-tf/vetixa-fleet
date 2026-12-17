@@ -1,16 +1,33 @@
-// releases.repository.js — mock adapter for this feature. Swap the body of load() for the admin API client.
-import {ORGS, KPIS, SERVICES, ROLLOUT, ACTIVITY, DATAQ, DEVICES, SYNC_KPIS, PIPELINE, CHANNELS, PUSH_ERRORS, MIGRATIONS, SCHEMA_STATE, APP_RELEASE, SESSIONS, AUDIT, TEAM, GOLIVE} from "../../../shared/infrastructure/mockAdminApi.js";
+// releases.repository.js — migrations: each organization's schema version, the rings, running a ring, and the
+// migrations queued. The admin API in api mode; releases.sample.js in sample mode.
+import {adminApi, isSampleMode} from "../../../shared/infrastructure/adminApi.js";
+import {loadOperations, mapOperation, OPERATION_FIELDS} from "../../../shared/infrastructure/operations.js";
+import {sampleReleases} from "./releases.sample.js";
 
-export const REL_KPIS = [
-  {label: "Head migration", value: "0148", sub: "0148_visit_index", tone: "idle"},
-  {label: "Schemas at head", value: "33", sub: "of 40 org schemas", tone: "ok"},
-  {label: "Pending", value: "6", sub: "1 queued tonight · 5 held", tone: "warn"},
-  {label: "Blocked", value: "1", sub: "org_harborview · stuck at 0145", tone: "crit", pulse: true},
-  {label: "Latest app", value: "5.2.1", sub: "published 3 days ago", tone: "idle"},
-  {label: "Below minimum", value: "17", sub: "devices under v5.1.0", tone: "warn"},
-];
+export const MIGRATIONS_QUERY = `query FleetMigrations {
+  migrations {
+    filesTotal newestFile
+    rings { ring organizationCount behindCount blockedReason }
+    organizations { organizationId organizationName schemaName ring status filesApplied filesPending baseline lastAppliedAt lastOperation { ${OPERATION_FIELDS} } }
+  }
+}`;
+export const RUN_MIGRATIONS = `mutation FleetRunMigrations($ring: Int!, $reason: String!) { runMigrations(ring: $ring, reason: $reason) { ${OPERATION_FIELDS} } }`;
+
+export const mapSchemaVersion = s => ({
+  organizationId: s.organizationId, organization: s.organizationName, schema: s.schemaName, ring: s.ring, status: s.status,
+  applied: s.filesApplied, pending: s.filesPending, baseline: s.baseline === true, lastAppliedAt: s.lastAppliedAt || null,
+  lastOperation: s.lastOperation ? mapOperation(s.lastOperation) : null,
+});
+
+export const mapMigrations = m => ({
+  source: "api",
+  filesTotal: m.filesTotal, newestFile: m.newestFile || "",
+  rings: m.rings.map(r => ({ring: r.ring, organizations: r.organizationCount, behind: r.behindCount, blockedReason: r.blockedReason || ""})),
+  schemas: m.organizations.map(mapSchemaVersion),
+});
 
 export const releasesRepository = {
-  // Synchronous while the data is sample data. It becomes async when it calls the admin API.
-  load: () => ({REL_KPIS, ORGS, SCHEMA_STATE, MIGRATIONS, ROLLOUT, APP_RELEASE}),
+  load: async () => (isSampleMode() ? sampleReleases() : mapMigrations((await adminApi.query(MIGRATIONS_QUERY)).migrations)),
+  operations: cursor => loadOperations({kind: "MIGRATE"}, cursor),
+  runRing: async (ring, reason) => (await adminApi.query(RUN_MIGRATIONS, {ring, reason})).runMigrations.map(mapOperation),
 };
