@@ -39,7 +39,7 @@ export const MODULES = [
     item("subscriptions", "Subscriptions", "calendar", "#subscriptions", {count: 4, accent: "terra", ...wired}),
     item("plans", "Plans & modules", "box", "#plans"),
     item("usage", "Usage & quotas", "sliders", "#usage"),
-    item("billing", "Billing", "coin", "#billing", {count: 3, accent: "red"}),
+    item("billing", "Billing", "coin", "#billing", {count: 3, accent: "red", ...wired}),
     item("cost", "Cost per org", "tag", "#aws-cost", deferred),
   ]},
   {section: "Governance", about: "Who did what, and the rules", short: "Govern", icon: "shieldCheck", items: [

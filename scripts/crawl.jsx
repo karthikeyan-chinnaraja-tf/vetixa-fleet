@@ -20,7 +20,7 @@ import {FIXTURE_ORG} from "../test/fixtures/fleetFixtures.js";
 
 const SDL = readFileSync("test/fixtures/fleet.schema.gql", "utf8");
 const WIRED = ["overview", "organizations", "provisioning", "releases", "backups", "approvals", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings",
-  "flags", "configuration", "announcements", "data-requests", "subscriptions"];
+  "flags", "configuration", "announcements", "data-requests", "subscriptions", "billing"];
 const ORG_ROUTES = orgRouteNames(FIXTURE_ORG.slug);
 // An organization that is still being set up: no clinics, no devices, nothing reported.
 const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync"];
@@ -130,6 +130,7 @@ const SHOWS = {
   "announcements": "Maintenance on Saturday night",
   "data-requests": "DR-0003",
   "subscriptions": "₹1,500.00",
+  "billing": "VX/26-27/0042",
   [ORG_ROUTES[0]]: "org_lakeside",
   "org-northgate": "org_north_gate",
   "org-northgate-sync": "No device in this organization has reported yet.",
@@ -151,6 +152,7 @@ const SAMPLE_ONLY = {
   "configuration": ["Consistency checks", "Trial length", "a.menon", "Point-in-time recovery window", "Data imports may run"],
   "announcements": ["Banner · email", "WhatsApp to owners", "Invoice format changes from January", "Ask users to acknowledge"],
   "data-requests": ["DR-0031", "Retention · Maple Vet Group", "Run the next step", "Audio for AI drafts"],
+  "billing": ["UPI AutoPay", "Debit failed", "Coming up", "Record and send receipt", "VX/26-27/0412", "Send reminder"],
   "subscriptions": ["Recurring revenue", "Sunrise Animal Clinics", "Past due or worse", "Annual cycle from 02 Jan", "Switch to annual"],
   "audit": ["Arrives in a later phase", "Cedar & Paw", "last 7 days"],
 };
@@ -657,6 +659,66 @@ const CHANGES = [
     must(text(host).includes("Cancelled. It no longer counts toward the monthly amount."), "does not say it was cancelled");
     must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
   }],
+  ["billing: a Viewer reads every invoice and what an overdue one does, and changes nothing", {role: "VIEWER"}, "billing", async host => {
+    must(text(host).includes("Recording an invoice, marking it paid, voiding it and moving its due date need the Ops or Engineer role."), "no role line");
+    must(text(host).includes("1 organization is restricted for an unpaid invoice") && text(host).includes("Peepal Tree Pet Clinic, since"), "the restriction is not called out");
+    must(text(host).includes("12 days overdue. Unless it is paid, voided or its due date moves, the organization is restricted from"), "an overdue invoice does not say when it restricts");
+    must(text(host).includes("75 days overdue. Restricted since"), "an invoice past day 30 does not say it restricts");
+    await press(host, "Open");
+    must(text(host).includes("Recorded by ops@fleet.test"), "the invoice's details are not shown");
+    must(!buttonsNamed(host, "Mark paid…").length && !buttonsNamed(host, "Record the invoice").length, "a Viewer is offered a change");
+  }],
+  ["billing: Ops records an invoice once, moves its due date and marks it paid; moving an overdue one lifts the restriction", {role: "OPS"}, "billing", async (host, api) => {
+    must(buttonsNamed(host, "Record the invoice")[0].disabled, "an empty invoice can be recorded");
+    await fill(host, "#inv-new-org", FIXTURE_ORG.id);
+    await fill(host, "#inv-new-number", "UI-TEST-0001");
+    await fill(host, "#inv-new-from", "2026-12-01");
+    await fill(host, "#inv-new-to", "2026-12-31");
+    await fill(host, "#inv-new-clinics", "3");
+    await fill(host, "#inv-new-amount", "4,500");
+    await fill(host, "#inv-new-tax", "810");
+    must(text(host).includes("Total ₹5,310.00."), "the total is not shown");
+    await fill(host, "#inv-new-issued", "2026-12-17");
+    await fill(host, "#inv-new-due", "2026-12-10");
+    must(text(host).includes("The due date cannot be before the invoice was issued.") && buttonsNamed(host, "Record the invoice")[0].disabled, "a due date before the issue date is not refused");
+    await fill(host, "#inv-new-due", "2099-01-15");
+    await press(host, "Record the invoice");
+    const sent = mutationsSent(api).find(c => /recordInvoice/.test(c.query));
+    must(sent && sent.variables.input.amountPaise === 450000 && sent.variables.input.taxPaise === 81000 && sent.variables.input.clinicCount === 3, "did not send the amounts in paise");
+    must(text(host).includes("UI-TEST-0001 recorded for Lakeside Veterinary Group, due 15 Jan 2099."), "does not say it was recorded");
+    await press(host, "Record the invoice");
+    must(alerts(host).some(a => a.includes("An invoice with that number is already recorded.")), "a second invoice with the same number is not refused");
+    await fill(host, "#inv-new-number", "UI-TEST-0002");
+    must(!alerts(host).length, "the refusal stays after the number changed");
+    const id = api.fixtures.invoices[0].id;
+    await press(host, "Open");
+    await press(host, "Move the due date…");
+    await fill(host, `#inv-${id}-due-on`, "2099-02-15");
+    await fill(host, `#inv-${id}-due-reason`, "The owner asked for a month more");
+    await press(host, "Move the due date");
+    must(api.fixtures.invoices[0].dueOn === "2099-02-15" && text(host).includes("UI-TEST-0001 is now due 15 Feb 2099."), "the due date did not move");
+    await press(host, "Mark paid…");
+    await fill(host, `#inv-${id}-paid-ref`, "UTR 5521 0099");
+    await press(host, "Mark paid");
+    must(api.fixtures.invoices[0].status === "PAID" && text(host).includes("UI-TEST-0001 is marked paid on"), "the invoice was not marked paid");
+    must(!buttonsNamed(host, "Mark paid…").length, "a paid invoice can still change");
+    await press(host, "Close");
+    const late = api.fixtures.invoices.find(i => i.number === "VX/26-27/0007");
+    await press(host, "Open", api.fixtures.invoices.indexOf(late));
+    await press(host, "Move the due date…");
+    await fill(host, `#inv-${late.id}-due-on`, "2099-03-01");
+    await fill(host, `#inv-${late.id}-due-reason`, "Payment plan agreed with the owner");
+    await press(host, "Move the due date");
+    must(!text(host).includes("restricted for an unpaid invoice"), "moving the due date did not lift the restriction");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["billing: the filters go to the API", {}, "billing", async (host, api) => {
+    await fill(host, "#inv-f-status", "VOID");
+    must(api.calls.some(c => /invoices\(/.test(c.query) && c.variables.status === "VOID"), "did not ask for void invoices");
+    must(text(host).includes("VX/26-27/0019") && !text(host).includes("VX/26-27/0042"), "shows invoices outside the filter");
+    await fill(host, "#inv-f-org", "7a2e3d4c-5b6a-4f70-9b8c-0d1e2f3a4b5c");
+    must(text(host).includes("No invoice matches these filters."), "does not say nothing matches");
+  }],
 ];
 
 async function main() {
@@ -694,7 +756,7 @@ async function main() {
     "audit": "Nobody is on the team yet", "console-settings": "Nobody is on the team yet",
     "flags": "There are no flags yet.", "configuration": "None. Every organization uses the fleet value.",
     "announcements": "Nobody has written an announcement yet.", "data-requests": "Nobody has logged a data request yet.",
-    "subscriptions": "There are no organizations yet.",
+    "subscriptions": "There are no organizations yet.", "billing": "No invoice has been recorded yet.",
   };
   for (const name of WIRED) await run("empty " + name, <App initialRoute={name}/>, shows(EMPTY_SHOWS[name], SAMPLE_ONLY[name]));
   await run("empty app-releases versions", <App initialRoute="app-releases"/>, loaded("No device has reported a version yet."));
@@ -723,6 +785,7 @@ async function main() {
     ["announcements", ["organizations"], "Maintenance on Saturday night"], ["data-requests", ["organizations"], "DR-0003"],
     ["audit", ["supportSessions"], "Clinic audit log"], [`org-${FIXTURE_ORG.slug}-audit`, ["supportSessions"], "Audit log"],
     [`org-${FIXTURE_ORG.slug}-flags`, ["featureFlags"], "Lakeside Veterinary Group"], [`org-${FIXTURE_ORG.slug}-config`, ["settings"], "Lakeside Veterinary Group"],
+    ["billing", ["invoices"], "Open invoices"], ["billing", ["billing"], "VX/26-27/0042"],
   ];
   for (const [name, failOnly, kept] of PARTIAL) {
     api.options.failOnly = failOnly;

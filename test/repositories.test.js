@@ -28,6 +28,7 @@ import {dataRequestsRepository} from "../src/features/data-requests/infrastructu
 import {configurationRepository} from "../src/features/configuration/infrastructure/configuration.repository.js";
 import {deviceThresholds} from "../src/shared/domain/deviceState.js";
 import {subscriptionsRepository} from "../src/features/subscriptions/infrastructure/subscriptions.repository.js";
+import {billingRepository} from "../src/features/billing/infrastructure/billing.repository.js";
 
 test("organizations: one row per organization, with only what the API returns", async () => {
   useFixtureApi();
@@ -1045,4 +1046,59 @@ test("subscriptions: Ops sets one up and cancels it with a reason; the API's rul
   assert.deepEqual([again.status, again.cancelReason], ["ACTIVE", ""], "setting a cancelled subscription makes it active again");
   useFixtureApi({role: "VIEWER"});
   assert.equal((await subscriptionsRepository.set(ORG_A, {pricePerClinicPaise: 1, startsOn: "2027-01-01", trialEndsOn: null}).then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+test("billing: invoices newest first, amounts in paise, overdue days from the API, only the filters set are sent", async () => {
+  const api = useFixtureApi();
+  assert.deepEqual(await billingRepository.load(), {source: "api"});
+  const all = await billingRepository.invoices({organizationId: "", status: ""});
+  assert.deepEqual(api.calls.at(-1).variables, {});
+  assert.deepEqual(all.map(i => [i.number, i.status, i.overdueDays]), [["VX/26-27/0042", "ISSUED", 12], ["VX/26-27/0031", "PAID", null], ["VX/26-27/0019", "VOID", null], ["VX/26-27/0007", "ISSUED", 75]]);
+  assert.deepEqual(all[1], {
+    id: "1a7b0c11-0000-4000-8000-000000000a02", organizationId: ORG_A, organization: "Lakeside Veterinary Group", number: "VX/26-27/0031", periodStart: "2026-10-01", periodEnd: "2026-10-31",
+    clinicCount: 3, amountPaise: 450000, taxPaise: 81000, totalPaise: 531000, issuedOn: "2026-10-31", dueOn: "2026-11-15", status: "PAID", overdueDays: null, paidOn: "2026-11-12",
+    reference: "UTR 4471 2290 1183", voidReason: "", createdBy: "ops@fleet.test", createdAt: "2026-11-02T06:00:00.000Z",
+  });
+  const open = await billingRepository.invoices({organizationId: ORG_A, status: "ISSUED"});
+  assert.deepEqual(api.calls.at(-1).variables, {organizationId: ORG_A, status: "ISSUED"});
+  assert.deepEqual(open.map(i => i.number), ["VX/26-27/0042"]);
+  assert.equal((await billingRepository.standings()).length, 3);
+  useSampleMode();
+  const sample = await billingRepository.load();
+  assert.equal(sample.source, "sample");
+  assert.ok(sample.invoices.length > 0);
+});
+
+test("billing: Ops records an invoice once, marks one paid, moves a due date and voids one; the API's rules hold", async () => {
+  const api = useFixtureApi({role: "OPS"});
+  const input = {organizationId: ORG_A, number: "UI-TEST-0001", periodStart: "2026-12-01", periodEnd: "2026-12-31", clinicCount: 3, amountPaise: 450000, taxPaise: 81000, issuedOn: dayFrom(0), dueOn: dayFrom(15)};
+  const made = await billingRepository.record(input);
+  assert.deepEqual([made.number, made.status, made.totalPaise, made.overdueDays, made.createdBy], ["UI-TEST-0001", "ISSUED", 531000, null, "engineer@fleet.test"]);
+  assert.deepEqual(api.calls.at(-1).variables, {input});
+  const twice = await billingRepository.record(input).then(() => null, e => e);
+  assert.deepEqual([twice.code, twice.message], ["CONFLICT", "An invoice with that number is already recorded."]);
+  const backwards = await billingRepository.record({...input, number: "UI-TEST-0002", dueOn: dayFrom(-1)}).then(() => null, e => e);
+  assert.deepEqual([backwards.code, backwards.message], ["VALIDATION_FAILED", "The due date cannot be before the invoice was issued."]);
+  const badDay = await billingRepository.record({...input, number: "UI-TEST-0003", issuedOn: "17/12/2026"}).then(() => null, e => e);
+  assert.match(badDay.message, /must be a date like 2026-12-31/, "AppSync refuses a date that is not an AWSDate");
+  // Peepal Tree is restricted by its invoice due 75 days ago; moving the due date lifts it.
+  const restricted = "1a7b0c11-0000-4000-8000-000000000c01";
+  assert.equal((await billingRepository.standings()).find(x => x.organizationId === ORG_C).restrictedSince, dayFrom(-45));
+  const moved = await billingRepository.change("due", restricted, dayFrom(5), "Owner agreed to pay by the end of the week");
+  assert.deepEqual([moved.dueOn, moved.overdueDays], [dayFrom(5), null]);
+  assert.equal((await billingRepository.standings()).find(x => x.organizationId === ORG_C).restrictedSince, null);
+  const before = await billingRepository.change("due", restricted, "2020-01-01", "Typed the wrong year").then(() => null, e => e);
+  assert.equal(before.code, "CONFLICT", "not to before the day it was issued");
+  const paid = await billingRepository.change("paid", "1a7b0c11-0000-4000-8000-000000000a03", dayFrom(0), "  UTR 9921 0043  ");
+  assert.deepEqual([paid.status, paid.paidOn, paid.reference, paid.overdueDays], ["PAID", dayFrom(0), "UTR 9921 0043", null]);
+  assert.equal(api.calls.at(-1).variables.reference, "UTR 9921 0043");
+  const again = await billingRepository.change("paid", "1a7b0c11-0000-4000-8000-000000000a03", dayFrom(0), "UTR 9921 0043").then(() => null, e => e);
+  assert.deepEqual([again.code, again.message], ["CONFLICT", "Only an issued invoice can be changed."]);
+  assert.equal((await billingRepository.change("void", made.id, "short").then(() => null, e => e)).code, "VALIDATION_FAILED");
+  const voided = await billingRepository.change("void", made.id, "Raised by mistake for the check");
+  assert.deepEqual([voided.status, voided.voidReason], ["VOID", "Raised by mistake for the check"]);
+  assert.equal((await billingRepository.change("due", made.id, dayFrom(30), "Too late to move it now").then(() => null, e => e)).code, "CONFLICT", "a void invoice does not move");
+  useFixtureApi({role: "VIEWER"});
+  assert.equal((await billingRepository.record({...input, number: "UI-TEST-0009"}).then(() => null, e => e)).code, "FORBIDDEN");
+  assert.equal((await billingRepository.change("void", restricted, "A Viewer may not void").then(() => null, e => e)).code, "FORBIDDEN");
 });
