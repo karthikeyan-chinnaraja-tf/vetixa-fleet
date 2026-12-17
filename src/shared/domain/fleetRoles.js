@@ -17,7 +17,10 @@ export const ACTION_ROLE = {
   provision: "OPS", retryProvisioning: "OPS", inviteOwner: "OPS", markLive: "OPS",
   suspend: "OPS", resume: "OPS",
   setRing: "ENGINEER", runMigrations: "ENGINEER", requestApproval: "ENGINEER", decideApproval: "ENGINEER",
+  createFlag: "ENGINEER", changeFlag: "ENGINEER", archiveFlag: "ENGINEER", overrideFlag: "ENGINEER",
+  setSwitch: "ENGINEER", setSetting: "ENGINEER", overrideSetting: "ENGINEER",
+  announce: "OPS", dataRequest: "OPS", openSupport: "OPS",
 };
 export const canDo = (role, action) => !!ACTION_ROLE[action] && roleAtLeast(role, ACTION_ROLE[action]);
 // These answer FORBIDDEN with details.reason REAUTH_REQUIRED when the sign-in is older than 15 minutes.
-export const NEEDS_FRESH_SIGN_IN = ["suspend", "resume", "runMigrations", "requestApproval", "decideApproval"];
+export const NEEDS_FRESH_SIGN_IN = ["suspend", "resume", "runMigrations", "requestApproval", "decideApproval", "setSwitch", "openSupport"];

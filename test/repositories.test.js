@@ -22,6 +22,11 @@ import {securityEventsRepository} from "../src/features/security-events/infrastr
 import {toEventFilter, EMPTY_EVENT_FILTER} from "../src/features/security-events/domain/security-events.rules.js";
 import {EMPTY_DEVICE_FILTER} from "../src/shared/domain/deviceState.js";
 import {toApiFilter, EMPTY_FILTER} from "../src/features/audit/domain/audit.rules.js";
+import {flagsRepository} from "../src/features/flags/infrastructure/flags.repository.js";
+import {announcementsRepository} from "../src/features/announcements/infrastructure/announcements.repository.js";
+import {dataRequestsRepository} from "../src/features/data-requests/infrastructure/data-requests.repository.js";
+import {configurationRepository} from "../src/features/configuration/infrastructure/configuration.repository.js";
+import {deviceThresholds} from "../src/shared/domain/deviceState.js";
 
 test("organizations: one row per organization, with only what the API returns", async () => {
   useFixtureApi();
@@ -758,4 +763,242 @@ test("approvals: asking to delete from the page, and the organizations to choose
   assert.deepEqual([asked.action, asked.status, asked.organization], ["DELETE_ORGANIZATION", "PENDING", "North Gate Animal Hospital"]);
   useSampleMode();
   assert.equal((await approvalsRepository.load()).source, "sample");
+});
+
+// ---- Phase 4 ----
+const ORG_A = FIXTURE_ORG.id;
+
+test("flags: each flag with its kind, default, rollout ring, counts and overrides; archived ones only on request, marked", async () => {
+  const api = useFixtureApi();
+  const page = await flagsRepository.load();
+  assert.equal(page.source, "api");
+  assert.deepEqual(page.flags.map(f => f.key), ["ai_form_drafts", "reminder_sms", "visit_v2_flow"]);
+  assert.deepEqual(page.flags[0], {
+    key: "ai_form_drafts", description: "Voice to form draft during a visit", kind: "RELEASE", defaultEnabled: false, rolloutRing: null,
+    enabledCount: 1, organizationCount: 3, archived: false,
+    overrides: [{organizationId: ORG_A, organization: "Lakeside Veterinary Group", enabled: true, reason: "Trial agreed with the owner in writing", setBy: "engineer@fleet.test", setAt: "2026-12-07T06:00:00.000Z"}],
+    createdBy: "engineer@fleet.test", createdAt: "2026-11-02T05:00:00.000Z", updatedAt: "2026-12-08T05:00:00.000Z",
+  });
+  assert.deepEqual([page.flags[2].rolloutRing, page.flags[2].enabledCount], [0, 1], "ring 0 turns it on for the one organization in ring 0");
+  assert.deepEqual(api.calls.at(-1).variables, {includeArchived: false});
+  const all = await flagsRepository.load(true);
+  assert.deepEqual(all.flags.map(f => [f.key, f.archived]), [["ai_form_drafts", false], ["reminder_sms", false], ["visit_v2_flow", false], ["legacy_rx_sheet", true]]);
+  useFixtureApi({empty: true});
+  assert.deepEqual((await flagsRepository.load()).flags, []);
+  useSampleMode();
+  assert.equal((await flagsRepository.load()).source, "sample");
+});
+
+test("flags: an Engineer creates, changes, overrides and archives; the answer is the flag as it now stands", async () => {
+  const api = useFixtureApi();
+  const created = await flagsRepository.create({key: "uitest_new_flow", description: "A flow for the test", kind: "OPS", defaultEnabled: false, rolloutRing: 1});
+  assert.deepEqual([created.key, created.rolloutRing, created.enabledCount, created.organizationCount], ["uitest_new_flow", 1, 2, 3]);
+  const taken = await flagsRepository.create({key: "uitest_new_flow", description: "Again", kind: "OPS", defaultEnabled: false, rolloutRing: null}).then(() => null, e => e);
+  assert.equal(taken.code, "CONFLICT");
+  const changed = await flagsRepository.update("uitest_new_flow", {defaultEnabled: true, rolloutRing: -1});
+  assert.deepEqual([changed.defaultEnabled, changed.rolloutRing, changed.enabledCount], [true, null, 3]);
+  assert.deepEqual(api.calls.at(-1).variables, {key: "uitest_new_flow", change: {defaultEnabled: true, rolloutRing: -1}});
+  const overridden = await flagsRepository.override("uitest_new_flow", ORG_A, false, "  The owner asked to wait a month  ");
+  assert.deepEqual(overridden.overrides.map(o => [o.organization, o.enabled, o.reason]), [["Lakeside Veterinary Group", false, "The owner asked to wait a month"]]);
+  assert.equal(overridden.enabledCount, 2);
+  const removed = await flagsRepository.override("uitest_new_flow", ORG_A, null, "Back to the default now");
+  assert.equal(removed.overrides.length, 0);
+  assert.equal(api.calls.at(-1).variables.enabled, null, "null removes the override");
+  const short = await flagsRepository.override("uitest_new_flow", ORG_A, true, "short").then(() => null, e => e);
+  assert.equal(short.code, "VALIDATION_FAILED");
+  const archived = await flagsRepository.archive("uitest_new_flow");
+  assert.equal(archived.archived, true);
+  assert.equal((await flagsRepository.update("uitest_new_flow", {defaultEnabled: false}).then(() => null, e => e)).code, "CONFLICT");
+  useFixtureApi({role: "OPS"});
+  assert.equal((await flagsRepository.create({key: "uitest_ops", description: "Ops may not", kind: "OPS", defaultEnabled: false, rolloutRing: null}).then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+test("configuration: the four switches as the API states them, and the three settings with limits, who changed them and why", async () => {
+  useFixtureApi();
+  const start = await configurationRepository.load();
+  assert.equal(start.source, "api");
+  assert.equal(start.orgs.length, 3);
+  const switches = await configurationRepository.switches();
+  assert.deepEqual(switches.map(w => [w.key, w.enabled]), [["MAINTENANCE_BANNER", false], ["MIGRATIONS", true], ["OUTBOUND_REMINDERS", false], ["PROVISIONING", true]]);
+  assert.deepEqual(switches[2], {key: "OUTBOUND_REMINDERS", enabled: false, message: "", reason: "The SMS provider is failing; holding reminders until it recovers", changedBy: "engineer@fleet.test", changedAt: "2026-12-10T08:15:00.000Z"});
+  assert.deepEqual(switches[0], {key: "MAINTENANCE_BANNER", enabled: false, message: "", reason: "", changedBy: "", changedAt: null}, "never changed: no one, no time");
+  const settings = await configurationRepository.settings();
+  assert.deepEqual(settings.map(s => [s.key, s.value, s.defaultValue, s.overridable]), [["support.maxSessionMinutes", 60, 60, false], ["sync.silentAfterHours", 48, 72, true], ["sync.behindAfterMinutes", 60, 60, true]]);
+  assert.deepEqual(settings[1], {
+    key: "sync.silentAfterHours", label: "A device counts as silent after no report for", unit: "hours", min: 1, max: 720, defaultValue: 72, value: 48,
+    usedBy: "Sync and queues, Fleet overview", overridable: true, reason: "Clinics open six days a week; three days hid a dead reception PC", changedBy: "engineer@fleet.test", changedAt: "2026-12-05T07:00:00.000Z",
+    overrides: [{organizationId: ORG_A, organization: "Lakeside Veterinary Group", value: 24, reason: "A 24-hour hospital; we want to hear within a day", changedBy: "engineer@fleet.test", changedAt: "2026-12-06T07:00:00.000Z"}],
+  });
+  useSampleMode();
+  assert.equal((await configurationRepository.load()).source, "sample");
+});
+
+test("configuration: the banner needs a message to go up; a switch needs an Engineer with a fresh sign-in and a reason", async () => {
+  const api = useFixtureApi();
+  const none = await configurationRepository.setSwitch("MAINTENANCE_BANNER", true, "Database upgrade tonight", "  ").then(() => null, e => e);
+  assert.deepEqual([none.code, none.message], ["VALIDATION_FAILED", "Write the message the clinic app will show."]);
+  assert.equal("message" in api.calls.at(-1).variables, false, "an empty message is not sent");
+  const up = await configurationRepository.setSwitch("MAINTENANCE_BANNER", true, "Database upgrade tonight", " Back at 02:00. ");
+  assert.deepEqual([up.enabled, up.message, up.reason, up.changedBy], [true, "Back at 02:00.", "Database upgrade tonight", "engineer@fleet.test"]);
+  const paused = await configurationRepository.setSwitch("PROVISIONING", false, "No new organizations this week", "ignored for this switch");
+  assert.deepEqual([paused.enabled, paused.message], [false, ""]);
+  assert.equal("message" in api.calls.at(-1).variables, false, "only the banner carries a message");
+  useFixtureApi({reauth: true});
+  assert.equal(actionProblem(await configurationRepository.setSwitch("MIGRATIONS", false, "Pause for the incident", null).then(() => null, e => e)).title, "Sign in again to do this");
+  useFixtureApi({role: "OPS"});
+  assert.equal((await configurationRepository.setSwitch("MIGRATIONS", false, "Pause for the incident", null).then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+test("configuration: a fleet value inside its limits, an organization's own value, and a setting that allows none", async () => {
+  const api = useFixtureApi();
+  const set = await configurationRepository.setSetting("sync.behindAfterMinutes", 90, "Rural clinics push less often");
+  assert.deepEqual([set.value, set.reason], [90, "Rural clinics push less often"]);
+  assert.equal((await configurationRepository.setSetting("sync.behindAfterMinutes", 2, "Too eager a value").then(() => null, e => e)).message, "Choose a value from 5 to 1440 minutes.");
+  const own = await configurationRepository.setOverride("sync.behindAfterMinutes", ORG_A, 30, "A busy hospital wants to know sooner");
+  assert.deepEqual(own.overrides.map(o => [o.organization, o.value]), [["Lakeside Veterinary Group", 30]]);
+  const back = await configurationRepository.setOverride("sync.behindAfterMinutes", ORG_A, null, "Back to the fleet value");
+  assert.deepEqual([back.overrides.length, api.calls.at(-1).variables.value], [0, null]);
+  assert.equal((await configurationRepository.setOverride("support.maxSessionMinutes", ORG_A, 30, "Shorter for this one").then(() => null, e => e)).code, "CONFLICT");
+  useFixtureApi({role: "VIEWER"});
+  assert.equal((await configurationRepository.setSetting("sync.behindAfterMinutes", 90, "Rural clinics push less often").then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+test("the device thresholds come from the settings, read by sync, an organization and the overview", async () => {
+  useFixtureApi();
+  for (const settings of [await syncRepository.settings(), await orgDetailRepository.settings(), await overviewRepository.settings()]) {
+    assert.deepEqual(deviceThresholds(settings, ORG_A), {silentAfterHours: 24, behindAfterMinutes: 60, silentOwn: true, behindOwn: false, overrides: 1});
+    assert.deepEqual(deviceThresholds(settings, null).silentAfterHours, 48);
+  }
+});
+
+test("announcements: newest first, with the audience as ids and the status the API worked out", async () => {
+  useFixtureApi();
+  const page = await announcementsRepository.load();
+  assert.equal(page.source, "api");
+  assert.deepEqual(page.announcements.map(a => [a.id, a.status]), [["an-5", "DRAFT"], ["an-4", "SCHEDULED"], ["an-3", "LIVE"], ["an-1", "WITHDRAWN"], ["an-2", "ENDED"]]);
+  assert.deepEqual(page.announcements[1], {
+    id: "an-4", kind: "WHATS_NEW", title: "Snooze a reminder from the visit screen", body: "Vets can now snooze a reminder for a day or a week without leaving the visit.",
+    organizationIds: [ORG_A], ring: 0, roles: ["VET", "RECEPTIONIST"], startsAt: "2098-01-01T03:30:00.000Z", endsAt: "2099-01-01T00:00:00.000Z", status: "SCHEDULED",
+    createdBy: "ops@fleet.test", publishedBy: "ops@fleet.test", publishedAt: "2026-12-09T05:00:00.000Z", createdAt: "2026-12-09T04:00:00.000Z",
+  });
+  assert.deepEqual([page.announcements[0].startsAt, page.announcements[0].publishedBy, page.announcements[0].ring], [null, "", null]);
+  useFixtureApi({empty: true});
+  assert.deepEqual((await announcementsRepository.load()).announcements, []);
+  useSampleMode();
+  assert.equal((await announcementsRepository.load()).source, "sample");
+});
+
+test("announcements: Ops writes a draft, changes it, publishes it and withdraws it; a Viewer may not", async () => {
+  const api = useFixtureApi({role: "OPS"});
+  const input = {kind: "NOTICE", title: "UI test notice", body: "Hello clinics", organizationIds: [], ring: null, roles: [], startsAt: null, endsAt: null};
+  const draft = await announcementsRepository.create(input);
+  assert.deepEqual([draft.status, draft.createdBy, draft.organizationIds, draft.roles], ["DRAFT", "engineer@fleet.test", [], []]);
+  assert.deepEqual(api.calls.at(-1).variables, {input});
+  assert.equal((await announcementsRepository.publish(draft.id).then(() => null, e => e)).message, "Only a draft with a start and an end still ahead can be published.");
+  const timed = await announcementsRepository.update(draft.id, {...input, ring: 1, roles: ["VET"], startsAt: "2026-01-01T00:00:00.000Z", endsAt: "2099-01-01T00:00:00.000Z"});
+  assert.deepEqual([timed.ring, timed.roles, timed.status], [1, ["VET"], "DRAFT"]);
+  const published = await announcementsRepository.publish(draft.id);
+  assert.deepEqual([published.status, published.publishedBy], ["LIVE", "engineer@fleet.test"]);
+  assert.equal((await announcementsRepository.update(draft.id, input).then(() => null, e => e)).message, "Only a draft can be changed. Withdraw it and write a new one.");
+  const gone = await announcementsRepository.withdraw(draft.id);
+  assert.equal(gone.status, "WITHDRAWN");
+  assert.equal((await announcementsRepository.withdraw(draft.id).then(() => null, e => e)).code, "CONFLICT");
+  const badEnd = await announcementsRepository.create({...input, startsAt: "2098-01-02T00:00:00.000Z", endsAt: "2098-01-01T00:00:00.000Z"}).then(() => null, e => e);
+  assert.equal(badEnd.code, "VALIDATION_FAILED");
+  useFixtureApi({role: "VIEWER"});
+  assert.equal((await announcementsRepository.create(input).then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+test("data requests: newest first, each with its reference, due date, overdue as the API decides, and its steps", async () => {
+  const api = useFixtureApi();
+  const page = await dataRequestsRepository.load();
+  assert.equal(page.source, "api");
+  assert.deepEqual(page.requests.map(r => [r.reference, r.status, r.overdue]), [["DR-0002", "WORKING", false], ["DR-0003", "VERIFYING", true], ["DR-0001", "DONE", false]]);
+  assert.deepEqual(page.requests[1], {
+    id: "dr-3", reference: "DR-0003", organizationId: ORG_A, organization: "Lakeside Veterinary Group", kind: "EXPORT", subject: "Pet owner, client 0c7e…",
+    requestedBy: "Clinic admin, for the owner", receivedAt: "2026-11-20T04:30:00.000Z", dueAt: "2026-12-01T18:29:59.000Z", status: "VERIFYING", closedAt: null, overdue: true,
+    events: [
+      {status: "RECEIVED", note: "Asked by phone; the clinic admin is checking the owner's ID.", staff: "ops@fleet.test", at: "2026-11-20T05:00:00.000Z"},
+      {status: "VERIFYING", note: "", staff: "ops@fleet.test", at: "2026-11-21T05:00:00.000Z"},
+    ],
+  });
+  assert.deepEqual(api.calls.at(-1).variables, {}, "every request is read; the page filters by status itself");
+  useFixtureApi({empty: true});
+  assert.deepEqual((await dataRequestsRepository.load()).requests, []);
+  useSampleMode();
+  assert.equal((await dataRequestsRepository.load()).source, "sample");
+});
+
+test("data requests: Ops logs one and moves it on; closing is final; a Viewer may not", async () => {
+  const api = useFixtureApi({role: "OPS"});
+  const input = {organizationId: ORG_A, kind: "DELETE", subject: "Pet owner, client 4f2a…", requestedBy: "Clinic admin", receivedAt: "2026-12-10T00:00:00.000Z", dueAt: "2099-01-01T00:00:00.000Z"};
+  const logged = await dataRequestsRepository.create(input);
+  assert.deepEqual([logged.reference, logged.status, logged.overdue, logged.events.length], ["DR-0004", "RECEIVED", false, 1]);
+  assert.deepEqual(api.calls.at(-1).variables, {input});
+  const working = await dataRequestsRepository.move(logged.id, "WORKING", "  ");
+  assert.deepEqual([working.status, working.closedAt, working.events.at(-1).note], ["WORKING", null, ""]);
+  assert.equal("note" in api.calls.at(-1).variables, false, "an empty note is not sent");
+  const done = await dataRequestsRepository.move(logged.id, "DONE", " Deleted and checked ");
+  assert.deepEqual([done.status, !!done.closedAt, done.events.at(-1).note], ["DONE", true, "Deleted and checked"]);
+  assert.equal((await dataRequestsRepository.move(logged.id, "WORKING", null).then(() => null, e => e)).message, "That request is closed.");
+  const early = await dataRequestsRepository.create({...input, dueAt: "2026-12-01T00:00:00.000Z"}).then(() => null, e => e);
+  assert.equal(early.code, "VALIDATION_FAILED");
+  useFixtureApi({role: "VIEWER"});
+  assert.equal((await dataRequestsRepository.create(input).then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+test("support sessions: newest first across organizations, or one organization's, with whether each is active", async () => {
+  const api = useFixtureApi();
+  const all = await auditRepository.sessions(null);
+  assert.deepEqual(all.map(s => [s.id, s.active]), [["ss-4", true], ["ss-3", true], ["ss-2", false], ["ss-1", false]]);
+  assert.deepEqual(all[2], {id: "ss-2", organizationId: ORG_A, organization: "Lakeside Veterinary Group", staff: "ops@fleet.test", reason: "A receptionist cannot see a client's patients",
+    openedAt: "2026-12-08T10:00:00.000Z", expiresAt: "2026-12-08T10:30:00.000Z", closedAt: "2026-12-08T10:20:00.000Z", active: false, lookups: 3});
+  assert.deepEqual(api.calls.at(-1).variables, {}, "no organization: every organization");
+  const one = await orgDetailRepository.supportSessions(ORG_A);
+  assert.deepEqual(one.map(s => s.id), ["ss-4", "ss-2"]);
+  assert.deepEqual(api.calls.at(-1).variables, {organizationId: ORG_A});
+  assert.deepEqual((await auditRepository.supportOrganizations()).map(o => [o.name, o.schemaReady, o.status]), [["Lakeside Veterinary Group", true, "LIVE"], ["North Gate Animal Hospital", false, "PROVISIONING"], ["Peepal Tree Pet Clinic", true, "SUSPENDED"]]);
+  assert.equal(await auditRepository.maxSessionMinutes(), 60);
+});
+
+test("support sessions: open with a reason within the longest allowed, look up a record, close; the API's refusals read plainly", async () => {
+  useFixtureApi({role: "OPS"});
+  const long = await auditRepository.open(ORG_A, "The owner says a reminder never went out", 90).then(() => null, e => e);
+  assert.deepEqual([long.code, long.message], ["VALIDATION_FAILED", "A support session lasts at most 60 minutes."]);
+  const unbuilt = await auditRepository.open("7a2e3d4c-5b6a-4f70-9b8c-0d1e2f3a4b5c", "Looking at the new organization", 15).then(() => null, e => e);
+  assert.equal(unbuilt.code, "CONFLICT");
+  const opened = await auditRepository.open(ORG_A, "  The owner says a reminder never went out  ", 15);
+  assert.deepEqual([opened.active, opened.staff, opened.reason, opened.lookups], [true, "engineer@fleet.test", "The owner says a reminder never went out", 0]);
+  assert.ok(Date.parse(opened.expiresAt) - Date.parse(opened.openedAt) <= 15 * 60000 + 1000);
+  const found = await auditRepository.lookup(opened.id, "CLIENT", " 0c7e5a1b-2d3f-4a5b-8c6d-7e8f9a0b1c2d ");
+  assert.equal(found.found, true);
+  assert.deepEqual(found.fields.slice(0, 3), [{label: "Name", value: "Anita Menon"}, {label: "Phone", value: "…4821"}, {label: "Email", value: "…l.in"}]);
+  assert.deepEqual(found.fields.at(-1), {label: "Deleted", value: null});
+  assert.deepEqual(found.changes[0], {at: "2026-12-09T11:10:00.000Z", action: "UPDATE", actor: "Arjun Nambiar", fields: ["phone", "preferred_channel"]});
+  assert.equal(found.changes[1].actor, "", "an unknown actor is empty, not invented");
+  const missing = await auditRepository.lookup(opened.id, "PATIENT", "0c7e5a1b-2d3f-4a5b-8c6d-7e8f9a0b1c2d");
+  assert.deepEqual([missing.found, missing.fields, missing.changes], [false, [], []]);
+  const others = await auditRepository.lookup("ss-3", "CLIENT", "0c7e5a1b-2d3f-4a5b-8c6d-7e8f9a0b1c2d").then(() => null, e => e);
+  assert.equal(actionProblem(others).title, "Only the person who opened this session can use it");
+  assert.equal(actionProblem(await auditRepository.close("ss-3").then(() => null, e => e)).title, "Only the person who opened this session can use it");
+  const ended = await auditRepository.lookup("ss-1", "CLIENT", "0c7e5a1b-2d3f-4a5b-8c6d-7e8f9a0b1c2d").then(() => null, e => e);
+  assert.equal(actionProblem(ended).title, "This support session has ended");
+  const closed = await auditRepository.close(opened.id);
+  assert.deepEqual([closed.active, !!closed.closedAt, closed.lookups], [false, true, 2]);
+  useFixtureApi({reauth: true});
+  assert.equal(actionProblem(await auditRepository.open(ORG_A, "The owner says a reminder never went out", 15).then(() => null, e => e)).title, "Sign in again to do this");
+  useFixtureApi({role: "VIEWER"});
+  assert.equal((await auditRepository.open(ORG_A, "The owner says a reminder never went out", 15).then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+test("organization tabs: the active flags and the settings, and this organization's own values set from there", async () => {
+  useFixtureApi();
+  const flags = await orgDetailRepository.flags();
+  assert.deepEqual(flags.map(f => [f.key, f.archived]), [["ai_form_drafts", false], ["reminder_sms", false], ["visit_v2_flow", false]]);
+  const flag = await orgDetailRepository.flagOverride("visit_v2_flow", ORG_A, false, "The owner wants the old flow");
+  assert.deepEqual(flag.overrides.map(o => [o.organizationId, o.enabled]), [[ORG_A, false]]);
+  const setting = await orgDetailRepository.settingOverride("sync.behindAfterMinutes", ORG_A, 30, "A busy hospital wants to know sooner");
+  assert.deepEqual(setting.overrides.map(o => [o.organizationId, o.value]), [[ORG_A, 30]]);
+  useFixtureApi({role: "OPS"});
+  assert.equal((await orgDetailRepository.flagOverride("visit_v2_flow", ORG_A, true, "Ops may not do this").then(() => null, e => e)).code, "FORBIDDEN");
 });

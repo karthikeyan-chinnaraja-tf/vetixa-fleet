@@ -266,7 +266,7 @@ type FleetAppReleases {
 
 """
 How a device looks from its last report. FAILING: it holds changes it has stopped retrying.
-SILENT: no report for three days. BEHIND: unsent changes and no successful push for an hour.
+SILENT: no report for sync.silentAfterHours (default 72). BEHIND: unsent changes and no successful push for sync.behindAfterMinutes (default 60). Both can differ per organization.
 The thresholds are working values, not agreed policy.
 """
 enum FleetDeviceState {
@@ -704,6 +704,247 @@ input FleetApprovalInput {
   backupId: ID
 }
 
+"""Engineering's on/off switch for a feature, separate from the subscription."""
+enum FleetFlagKind {
+  RELEASE
+  OPS
+  KILL_SWITCH
+}
+
+type FleetFlagOverride {
+  organizationId: ID!
+  organizationName: String!
+  enabled: Boolean!
+  reason: String!
+  setByEmail: String!
+  setAt: AWSDateTime!
+}
+
+type FleetFeatureFlag {
+  key: String!
+  description: String!
+  kind: FleetFlagKind!
+  defaultEnabled: Boolean!
+  """On for every organization in this ring or an earlier one. Null: rings do not decide it."""
+  rolloutRing: Int
+  """How many live or provisioning organizations have it on, after rings and overrides."""
+  enabledCount: Int!
+  organizationCount: Int!
+  overrides: [FleetFlagOverride!]!
+  """Set once archived: the clinic app is no longer sent it, and it cannot change."""
+  archivedAt: AWSDateTime
+  createdByEmail: String!
+  createdAt: AWSDateTime!
+  updatedAt: AWSDateTime!
+}
+
+input FleetFlagInput {
+  key: String!
+  description: String!
+  kind: FleetFlagKind!
+  defaultEnabled: Boolean!
+  rolloutRing: Int
+}
+
+input FleetFlagChange {
+  description: String
+  defaultEnabled: Boolean
+  """Send -1 to stop rings deciding it."""
+  rolloutRing: Int
+}
+
+"""One flip affects every organization."""
+enum FleetSwitchKey {
+  """Off: new organizations cannot be provisioned and queued builds wait."""
+  PROVISIONING
+  """Off: no ring can be migrated and queued migrations wait."""
+  MIGRATIONS
+  """Off: due reminders stay queued and none are sent."""
+  OUTBOUND_REMINDERS
+  """On: the clinic app shows the message as a banner."""
+  MAINTENANCE_BANNER
+}
+
+type FleetSwitch {
+  key: FleetSwitchKey!
+  enabled: Boolean!
+  message: String
+  reason: String
+  changedByEmail: String
+  changedAt: AWSDateTime
+}
+
+type FleetSettingOverride {
+  organizationId: ID!
+  organizationName: String!
+  value: Int!
+  reason: String!
+  changedByEmail: String!
+  changedAt: AWSDateTime!
+}
+
+"""A setting some code reads. Its default and limits ship with the code."""
+type FleetSetting {
+  key: String!
+  label: String!
+  unit: String!
+  min: Int!
+  max: Int!
+  defaultValue: Int!
+  """The fleet value: the default unless someone changed it."""
+  value: Int!
+  """What reads it."""
+  usedBy: String!
+  """An organization may have its own value."""
+  overridable: Boolean!
+  reason: String
+  changedByEmail: String
+  changedAt: AWSDateTime
+  overrides: [FleetSettingOverride!]!
+}
+
+enum FleetAnnouncementKind {
+  MAINTENANCE
+  WHATS_NEW
+  NOTICE
+  BILLING
+}
+
+enum FleetAnnouncementStatus {
+  DRAFT
+  """Published, and its start is still ahead."""
+  SCHEDULED
+  """Published, and shown now."""
+  LIVE
+  """Published, and its end has passed."""
+  ENDED
+  WITHDRAWN
+}
+
+type FleetAnnouncement {
+  id: ID!
+  kind: FleetAnnouncementKind!
+  title: String!
+  body: String!
+  """Empty: every organization."""
+  organizationIds: [ID!]!
+  """Null: every ring."""
+  ring: Int
+  """Empty: every staff role. Values are the clinic app's role names."""
+  roles: [String!]!
+  startsAt: AWSDateTime
+  endsAt: AWSDateTime
+  status: FleetAnnouncementStatus!
+  createdByEmail: String!
+  publishedByEmail: String
+  publishedAt: AWSDateTime
+  createdAt: AWSDateTime!
+}
+
+input FleetAnnouncementInput {
+  kind: FleetAnnouncementKind!
+  title: String!
+  body: String!
+  organizationIds: [ID!]
+  ring: Int
+  roles: [String!]
+  startsAt: AWSDateTime
+  endsAt: AWSDateTime
+}
+
+type FleetSupportSession {
+  id: ID!
+  organizationId: ID!
+  organizationName: String!
+  staffEmail: String!
+  reason: String!
+  openedAt: AWSDateTime!
+  expiresAt: AWSDateTime!
+  closedAt: AWSDateTime
+  """Open, not closed and not expired."""
+  active: Boolean!
+  lookupCount: Int!
+}
+
+"""What a support session may look up. Read only."""
+enum FleetSupportEntity {
+  CLIENT
+  PATIENT
+  VISIT
+  STAFF_USER
+  CLINIC
+}
+
+type FleetSupportField {
+  label: String!
+  value: String
+}
+
+type FleetSupportChange {
+  occurredAt: AWSDateTime!
+  action: String!
+  actorName: String
+  changedFieldNames: [String!]!
+}
+
+type FleetSupportRecord {
+  entity: FleetSupportEntity!
+  id: ID!
+  found: Boolean!
+  fields: [FleetSupportField!]!
+  """The newest 20 audited changes to this record: who and which fields, never values."""
+  changes: [FleetSupportChange!]!
+}
+
+enum FleetDataRequestKind {
+  EXPORT
+  DELETE
+  CORRECT
+  OFFBOARD
+}
+
+enum FleetDataRequestStatus {
+  RECEIVED
+  VERIFYING
+  WORKING
+  DONE
+  REFUSED
+}
+
+type FleetDataRequestEvent {
+  status: FleetDataRequestStatus!
+  note: String
+  staffEmail: String!
+  createdAt: AWSDateTime!
+}
+
+type FleetDataRequest {
+  id: ID!
+  reference: String!
+  organizationId: ID!
+  organizationName: String!
+  kind: FleetDataRequestKind!
+  subject: String!
+  requestedBy: String!
+  receivedAt: AWSDateTime!
+  dueAt: AWSDateTime!
+  status: FleetDataRequestStatus!
+  closedAt: AWSDateTime
+  overdue: Boolean!
+  events: [FleetDataRequestEvent!]!
+}
+
+input FleetDataRequestInput {
+  organizationId: ID!
+  kind: FleetDataRequestKind!
+  """What it is about, without names or contact details."""
+  subject: String!
+  requestedBy: String!
+  receivedAt: AWSDateTime!
+  dueAt: AWSDateTime!
+  note: String
+}
+
 type Query {
   me: FleetMe!
   team: [FleetStaffMember!]!
@@ -737,7 +978,20 @@ type Query {
   backups(organizationId: ID!): [FleetBackup!]!
   """Newest first, at most 100. Without a status, every request."""
   approvals(status: FleetApprovalStatus): [FleetApproval!]!
+  """Viewer and up."""
+  featureFlags(includeArchived: Boolean): [FleetFeatureFlag!]!
+  """Viewer and up."""
+  fleetSwitches: [FleetSwitch!]!
+  """Viewer and up."""
+  settings: [FleetSetting!]!
+  """Viewer and up. Newest first."""
+  announcements: [FleetAnnouncement!]!
+  """Viewer and up. Newest first, every organization unless one is given."""
+  supportSessions(organizationId: ID): [FleetSupportSession!]!
+  """Viewer and up. Newest first."""
+  dataRequests(status: FleetDataRequestStatus): [FleetDataRequest!]!
 }
+
 
 type Mutation {
   """Any Fleet role, for the caller's own settings only."""
@@ -772,4 +1026,40 @@ type Mutation {
   carries it out at once. Approving a restore allows the restore tool to run it within 24 hours.
   """
   decideApproval(id: ID!, approve: Boolean!, note: String): FleetApproval!
+  """Engineer."""
+  createFeatureFlag(input: FleetFlagInput!): FleetFeatureFlag!
+  """Engineer."""
+  updateFeatureFlag(key: String!, change: FleetFlagChange!): FleetFeatureFlag!
+  """Engineer. Kept for the record; no longer sent to the clinic app."""
+  archiveFeatureFlag(key: String!): FleetFeatureFlag!
+  """Engineer. A reason of 10 characters or more. enabled null removes the override."""
+  setFlagOverride(key: String!, organizationId: ID!, enabled: Boolean, reason: String!): FleetFeatureFlag!
+  """Engineer, fresh sign-in, a reason. The message is required to turn the maintenance banner on."""
+  setFleetSwitch(key: FleetSwitchKey!, enabled: Boolean!, reason: String!, message: String): FleetSwitch!
+  """Engineer. Within the setting's limits, with a reason."""
+  setSetting(key: String!, value: Int!, reason: String!): FleetSetting!
+  """Engineer. value null removes the organization's own value."""
+  setSettingOverride(key: String!, organizationId: ID!, value: Int, reason: String!): FleetSetting!
+  """Ops and Engineer. Saved as a draft."""
+  createAnnouncement(input: FleetAnnouncementInput!): FleetAnnouncement!
+  """Ops and Engineer. Drafts only."""
+  updateAnnouncement(id: ID!, input: FleetAnnouncementInput!): FleetAnnouncement!
+  """Ops and Engineer. Needs a start and an end."""
+  publishAnnouncement(id: ID!): FleetAnnouncement!
+  """Ops and Engineer."""
+  withdrawAnnouncement(id: ID!): FleetAnnouncement!
+  """
+  Ops and Engineer, fresh sign-in, a reason. Read only, for at most the support.maxSessionMinutes
+  setting. The organization's owner sees every session and every lookup.
+  """
+  openSupportSession(organizationId: ID!, reason: String!, minutes: Int!): FleetSupportSession!
+  """The person who opened it."""
+  closeSupportSession(id: ID!): FleetSupportSession!
+  """The person who opened the session, while it is active. Each lookup is recorded."""
+  supportLookup(sessionId: ID!, entity: FleetSupportEntity!, id: ID!): FleetSupportRecord!
+  """Ops and Engineer."""
+  createDataRequest(input: FleetDataRequestInput!): FleetDataRequest!
+  """Ops and Engineer. DONE and REFUSED close it; a closed request does not reopen."""
+  updateDataRequest(id: ID!, status: FleetDataRequestStatus!, note: String): FleetDataRequest!
 }
+

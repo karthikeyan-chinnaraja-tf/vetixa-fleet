@@ -8,3 +8,4 @@ export const useSyncClinics = organizationId => useRemote(() => syncRepository.c
 export const useDevices = (organizationId, filter) => usePaged(cursor => syncRepository.devices(organizationId, filter, cursor), [organizationId, JSON.stringify(filter)]);
 export const useSyncFailures = organizationId => usePaged(cursor => syncRepository.failures(organizationId, cursor), [organizationId]);
 export const useQueues = () => useRemote(() => syncRepository.queues(), []);
+export const useSyncSettings = () => useRemote(() => syncRepository.settings(), []);

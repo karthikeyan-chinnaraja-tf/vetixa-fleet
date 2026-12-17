@@ -2,6 +2,7 @@
 // The admin API in api mode; overview.sample.js in sample mode.
 import {adminApi, isSampleMode} from "../../../shared/infrastructure/adminApi.js";
 import {VERSION_FIELDS, mapVersionCount} from "../../../shared/infrastructure/deviceSync.js";
+import {loadSettings} from "../../../shared/infrastructure/fleetSettings.js";
 import {orgSlug, orgInitials, orgColor} from "../../../shared/domain/orgIdentity.js";
 import {sampleOverview} from "./overview.sample.js";
 
@@ -37,4 +38,6 @@ export function mapOverview(o) {
 
 export const overviewRepository = {
   load: async () => (isSampleMode() ? sampleOverview() : mapOverview((await adminApi.query(OVERVIEW_QUERY)).overview)),
+  // Silent counts follow a setting; the page says which value.
+  settings: () => loadSettings(),
 };

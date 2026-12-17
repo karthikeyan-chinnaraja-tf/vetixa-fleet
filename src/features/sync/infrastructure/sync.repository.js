@@ -3,6 +3,7 @@
 import {adminApi, isSampleMode} from "../../../shared/infrastructure/adminApi.js";
 import {loadOrganizationChoices, loadOrganizationClinics} from "../../../shared/infrastructure/organizationsDirectory.js";
 import {loadSyncSummary, loadDevices, loadSyncFailures} from "../../../shared/infrastructure/deviceSync.js";
+import {loadSettings} from "../../../shared/infrastructure/fleetSettings.js";
 import {sampleSync} from "./sync.sample.js";
 
 export const QUEUES_QUERY = `query FleetQueues {
@@ -27,4 +28,6 @@ export const syncRepository = {
   devices: (organizationId, filter, cursor) => loadDevices({organizationId, ...filter}, cursor, 25),
   failures: (organizationId, cursor) => loadSyncFailures(organizationId, cursor, 25),
   queues: async () => mapQueues((await adminApi.query(QUEUES_QUERY)).queues),
+  // The silent and behind thresholds are settings, per organization when it has its own value.
+  settings: () => loadSettings(),
 };

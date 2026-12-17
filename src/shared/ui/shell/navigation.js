@@ -27,10 +27,10 @@ export const MODULES = [
     item("appreleases", "App releases", "monitor", "#app-releases", wired),
     item("backups", "Backups & restore", "database", "#backups", wired),
     item("refdata", "Reference data", "layers", "#reference-data", wired),
-    item("flags", "Feature flags", "flag", "#flags"),
+    item("flags", "Feature flags", "flag", "#flags", wired),
   ]},
   {section: "Clinics", about: "What clinics see", short: "Clinics", icon: "chat", items: [
-    item("announcements", "Announcements", "bell", "#announcements"),
+    item("announcements", "Announcements", "bell", "#announcements", wired),
     item("messages", "Messages", "chat", "#messages", {count: 3, accent: "red", ...deferred}),
     item("support", "Support", "mail", "#support-inbox", deferred),
     item("adoption", "Adoption", "gauge", "#adoption", deferred),
@@ -45,8 +45,8 @@ export const MODULES = [
   {section: "Governance", about: "Who did what, and the rules", short: "Govern", icon: "shieldCheck", items: [
     item("audit", "Audit & access", "shieldCheck", "#audit", {count: 1, ...wired}),
     item("approvals", "Approvals", "checkDouble", "#approvals", {count: 1, accent: "terra", ...wired}),
-    item("datarequests", "Data requests", "clipboard", "#data-requests", {count: 3}),
-    item("configuration", "Configuration", "sliders", "#configuration"),
+    item("datarequests", "Data requests", "clipboard", "#data-requests", {count: 3, ...wired}),
+    item("configuration", "Configuration", "sliders", "#configuration", wired),
     item("settings", "Console settings", "gear", "#console-settings", wired),
   ]},
 ];

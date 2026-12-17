@@ -8,7 +8,7 @@ import {ORGANIZATIONS_QUERY, ORGANIZATION_CHOICES_QUERY, ORGANIZATION_CLINICS_QU
 import {SYNC_SUMMARY_QUERY, DEVICES_QUERY, SYNC_FAILURES_QUERY} from "../src/shared/infrastructure/deviceSync.js";
 import {AUDIT_EVENTS_QUERY, DATA_ACCESS_QUERY} from "../src/shared/infrastructure/auditEvents.js";
 import {ORGANIZATION_QUERY} from "../src/features/org-detail/infrastructure/org-detail.repository.js";
-import {DIRECTORY_QUERY, CLINICS_QUERY, ACTIVITY_QUERY} from "../src/features/audit/infrastructure/audit.repository.js";
+import {DIRECTORY_QUERY, CLINICS_QUERY, ACTIVITY_QUERY, SUPPORT_ORGS_QUERY, OPEN_SUPPORT_SESSION, CLOSE_SUPPORT_SESSION, SUPPORT_LOOKUP} from "../src/features/audit/infrastructure/audit.repository.js";
 import {ORGS_QUERY, REFERENCE_DATA_QUERY} from "../src/features/reference-data/infrastructure/reference-data.repository.js";
 import {APP_RELEASES_QUERY, DEVICE_VERSIONS_QUERY} from "../src/features/app-releases/infrastructure/app-releases.repository.js";
 import {OVERVIEW_QUERY} from "../src/features/overview/infrastructure/overview.repository.js";
@@ -23,6 +23,13 @@ import {APPROVALS_QUERY, DECIDE_APPROVAL} from "../src/features/approvals/infras
 import {REQUEST_APPROVAL} from "../src/shared/infrastructure/approvals.js";
 import {OPERATIONS_QUERY} from "../src/shared/infrastructure/operations.js";
 import {SETTINGS_QUERY, SAVE_PREFERENCES as SETTINGS_SAVE} from "../src/features/settings/infrastructure/settings.repository.js";
+import {FLAGS_QUERY, SET_FLAG_OVERRIDE} from "../src/shared/infrastructure/featureFlags.js";
+import {FLEET_SETTINGS_QUERY, SET_SETTING, SET_SETTING_OVERRIDE} from "../src/shared/infrastructure/fleetSettings.js";
+import {SUPPORT_SESSIONS_QUERY} from "../src/shared/infrastructure/supportSessions.js";
+import {CREATE_FLAG, UPDATE_FLAG, ARCHIVE_FLAG} from "../src/features/flags/infrastructure/flags.repository.js";
+import {ANNOUNCEMENTS_QUERY, CREATE_ANNOUNCEMENT, UPDATE_ANNOUNCEMENT, PUBLISH_ANNOUNCEMENT, WITHDRAW_ANNOUNCEMENT} from "../src/features/announcements/infrastructure/announcements.repository.js";
+import {DATA_REQUESTS_QUERY, CREATE_DATA_REQUEST, UPDATE_DATA_REQUEST} from "../src/features/data-requests/infrastructure/data-requests.repository.js";
+import {SWITCHES_QUERY, SET_SWITCH} from "../src/features/configuration/infrastructure/configuration.repository.js";
 
 const schema = parseSchema(readFileSync(new URL("./fixtures/fleet.schema.gql", import.meta.url), "utf8"));
 const check = document => validateOperation(schema, parseOperation(document));
@@ -34,6 +41,10 @@ const DOCUMENTS = {
   JOBS_QUERY, JOB_RUNS_QUERY, SECURITY_SUMMARY_QUERY, SECURITY_EVENTS_QUERY,
   SET_RING, SUSPEND, RESUME, REQUEST_APPROVAL, OPERATIONS_QUERY,
   PROVISIONING_QUERY, PROVISION, RETRY_PROVISIONING, INVITE_OWNER, MARK_LIVE, MIGRATIONS_QUERY, RUN_MIGRATIONS, BACKUP_OVERVIEW_QUERY, BACKUPS_QUERY, APPROVALS_QUERY, DECIDE_APPROVAL,
+  FLAGS_QUERY, SET_FLAG_OVERRIDE, CREATE_FLAG, UPDATE_FLAG, ARCHIVE_FLAG,
+  FLEET_SETTINGS_QUERY, SET_SETTING, SET_SETTING_OVERRIDE, SUPPORT_SESSIONS_QUERY, SWITCHES_QUERY, SET_SWITCH,
+  ANNOUNCEMENTS_QUERY, CREATE_ANNOUNCEMENT, UPDATE_ANNOUNCEMENT, PUBLISH_ANNOUNCEMENT, WITHDRAW_ANNOUNCEMENT,
+  DATA_REQUESTS_QUERY, CREATE_DATA_REQUEST, UPDATE_DATA_REQUEST, SUPPORT_ORGS_QUERY, OPEN_SUPPORT_SESSION, CLOSE_SUPPORT_SESSION, SUPPORT_LOOKUP,
 };
 
 for (const [name, document] of Object.entries(DOCUMENTS)) {
@@ -47,10 +58,12 @@ test("the app only uses fields the SDL has, and every root field it calls is lis
   for (const document of Object.values(DOCUMENTS)) for (const s of parseOperation(document).selections) roots.add(s.name);
   for (const name of roots) assert.ok([...sdlRoots("Query"), ...sdlRoots("Mutation")].includes(name), name);
   assert.deepEqual([...roots].sort(), [
-    "activity", "appReleases", "approvals", "auditEvents", "backupOverview", "backups", "dataAccessEvents", "decideApproval", "devices", "inviteOrganizationOwner", "jobRuns", "jobs", "markOrganizationLive", "me", "migrations", "operations",
-    "organization", "organizations", "overview", "provisionOrganization", "provisioning", "queues",
-    "referenceData", "requestApproval", "resumeOrganization", "retryProvisioning", "runMigrations", "savePreferences", "securityEvents", "securitySummary", "setOrganizationRing", "suspendOrganization",
-    "syncFailures", "syncSummary", "team",
+    "activity", "announcements", "appReleases", "approvals", "archiveFeatureFlag", "auditEvents", "backupOverview", "backups", "closeSupportSession", "createAnnouncement", "createDataRequest", "createFeatureFlag", "dataAccessEvents", "dataRequests", "decideApproval", "devices", "featureFlags", "fleetSwitches",
+    "inviteOrganizationOwner", "jobRuns", "jobs", "markOrganizationLive", "me", "migrations", "openSupportSession", "operations",
+    "organization", "organizations", "overview", "provisionOrganization", "provisioning", "publishAnnouncement", "queues",
+    "referenceData", "requestApproval", "resumeOrganization", "retryProvisioning", "runMigrations", "savePreferences", "securityEvents", "securitySummary",
+    "setFlagOverride", "setFleetSwitch", "setOrganizationRing", "setSetting", "setSettingOverride", "settings", "supportLookup", "supportSessions", "suspendOrganization",
+    "syncFailures", "syncSummary", "team", "updateAnnouncement", "updateDataRequest", "updateFeatureFlag", "withdrawAnnouncement",
   ]);
 });
 

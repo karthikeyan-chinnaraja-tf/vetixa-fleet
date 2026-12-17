@@ -19,7 +19,8 @@ import {createFixtureApi, LOCAL_CONFIG} from "../test/support/fixtureApi.js";
 import {FIXTURE_ORG} from "../test/fixtures/fleetFixtures.js";
 
 const SDL = readFileSync("test/fixtures/fleet.schema.gql", "utf8");
-const WIRED = ["overview", "organizations", "provisioning", "releases", "backups", "approvals", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings"];
+const WIRED = ["overview", "organizations", "provisioning", "releases", "backups", "approvals", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings",
+  "flags", "configuration", "announcements", "data-requests"];
 const ORG_ROUTES = orgRouteNames(FIXTURE_ORG.slug);
 // An organization that is still being set up: no clinics, no devices, nothing reported.
 const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync"];
@@ -124,11 +125,17 @@ const SHOWS = {
   "reference-data": "Clinical codes",
   "app-releases": "5.2.1",
   "console-settings": "Local Fleet Engineer",
+  "flags": "Voice to form draft during a visit",
+  "configuration": "Clinics open six days a week; three days hid a dead reception PC",
+  "announcements": "Maintenance on Saturday night",
+  "data-requests": "DR-0003",
   [ORG_ROUTES[0]]: "org_lakeside",
   "org-northgate": "org_north_gate",
   "org-northgate-sync": "No device in this organization has reported yet.",
 };
-const orgTabShows = name => (name.endsWith("-clinics") ? "Lakeside Exotics Kochi" : name.endsWith("-audit") ? "Audit log" : name.endsWith("-sync") ? "ROW_VERSION_STALE" : "Lakeside Veterinary Group");
+const ORG_TAB_SHOWS = {clinics: "Lakeside Exotics Kochi", audit: "The owner says a vaccination reminder never went out", sync: "ROW_VERSION_STALE",
+  flags: "Trial agreed with the owner in writing", config: "A 24-hour hospital; we want to hear within a day"};
+const orgTabShows = name => ORG_TAB_SHOWS[name.split("-").pop()] || "Lakeside Veterinary Group";
 // Text that must never reach a page that reads the API: the sample numbers of the design.
 const SAMPLE_ONLY = {
   "overview": ["Service health", "Data-quality checks", "Recent ops activity", "Harborview Pet Care", "p95"],
@@ -139,6 +146,11 @@ const SAMPLE_ONLY = {
   "sync": ["Server pipeline", "Why pushes were rejected", "Heartbeat contract", "Harborview"],
   "jobs": ["dunning-reminders", "Next up", "What every job must do"],
   "security-events": ["Failed sign-ins by org", "Thresholds", "What Fleet can do to a user", "Lockouts 24h", "Dubai"],
+  "flags": ["a.menon", "offline_first_sync", "Turn on next ring", "Stale"],
+  "configuration": ["Consistency checks", "Trial length", "a.menon", "Point-in-time recovery window", "Data imports may run"],
+  "announcements": ["Banner · email", "WhatsApp to owners", "Invoice format changes from January", "Ask users to acknowledge"],
+  "data-requests": ["DR-0031", "Retention · Maple Vet Group", "Run the next step", "Audio for AI drafts"],
+  "audit": ["Arrives in a later phase", "Cedar & Paw", "last 7 days"],
 };
 
 // Loads a page, makes one query fail, clicks the first "Load more" whose list that query feeds, and checks that
@@ -374,6 +386,243 @@ const CHANGES = [
     await press(host, "Save ring");
     must(api.fixtures.organizations[0].ring === 0, "the ring did not go back");
   }],
+  ["flags: a Viewer reads every flag and is offered no change", {role: "VIEWER"}, "flags", async host => {
+    must(text(host).includes("Creating, changing, overriding and archiving flags need the Engineer role."), "no role line");
+    must(!buttonsNamed(host, "Create the flag").length, "a Viewer is offered a new flag");
+    await press(host, "Open");
+    must(text(host).includes("Trial agreed with the owner in writing"), "the override and its reason are not shown");
+    must(!buttonsNamed(host, "Add an override…").length && !buttonsNamed(host, "Remove…").length && !buttonsNamed(host, "Archive…").length, "a Viewer is offered a change");
+  }],
+  ["flags: an Engineer creates a flag, overrides it for one organization and archives it", {}, "flags", async (host, api) => {
+    must(buttonsNamed(host, "Create the flag")[0].disabled, "create is on with an empty form");
+    await fill(host, "#nf-key", "uitest_crawl_flow");
+    await fill(host, "#nf-desc", "A flow made by the check");
+    await fill(host, "#nf-ring", "0");
+    await press(host, "Create the flag");
+    const sent = mutationsSent(api).find(c => /createFeatureFlag/.test(c.query));
+    must(sent && sent.variables.input.key === "uitest_crawl_flow" && sent.variables.input.rolloutRing === 0 && sent.variables.input.defaultEnabled === false, "did not send the new flag");
+    must(text(host).includes("uitest_crawl_flow created."), "does not say it was created");
+    // The list is in key order: ai_form_drafts, reminder_sms, then the new flag.
+    await press(host, "Open", 2);
+    await press(host, "Add an override…");
+    must(buttonsNamed(host, "Save the override")[0].disabled, "save is on with no organization and no reason");
+    await fill(host, "#flag-uitest_crawl_flow-add-org", FIXTURE_ORG.id);
+    await fill(host, "#flag-uitest_crawl_flow-add-value", "off");
+    await fill(host, "#flag-uitest_crawl_flow-add-reason", "Held back until the owner agrees");
+    await press(host, "Save the override");
+    must(text(host).includes("Saved. uitest_crawl_flow is now on for 0 of 3 organizations."), "does not say what the override did");
+    must(text(host).includes("Held back until the owner agrees"), "the override is not listed");
+    await press(host, "Archive…");
+    await press(host, "Archive");
+    must(api.fixtures.featureFlags.find(f => f.key === "uitest_crawl_flow").archivedAt, "the flag was not archived");
+    must(!text(host).includes("A flow made by the check"), "an archived flag stays in the list");
+    await press(host, "Show archived");
+    must(text(host).includes("A flow made by the check") && text(host).includes("Archived"), "archived flags are not shown on request");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["configuration: Ops reads the switches and settings and changes none", {role: "OPS"}, "configuration", async host => {
+    must(text(host).includes("Flipping a switch and changing a setting need the Engineer role."), "no role line");
+    must(text(host).includes("Due reminders are held. They go out when it is back on."), "a paused switch does not say what it holds");
+    must(!buttonsNamed(host, "Pause…").length && !buttonsNamed(host, "Change the fleet value…").length && !buttonsNamed(host, "Remove…").length, "Ops is offered a change");
+  }],
+  ["configuration: an Engineer shows the maintenance banner with a message, then takes it down", {}, "configuration", async (host, api) => {
+    await press(host, "Show a banner…");
+    must(buttonsNamed(host, "Show the banner")[0].disabled, "the banner can be shown with no message and no reason");
+    await fill(host, "#switch-MAINTENANCE_BANNER-reason", "Database upgrade on Saturday night");
+    must(buttonsNamed(host, "Show the banner")[0].disabled, "the banner can be shown with no message");
+    await fill(host, "#switch-MAINTENANCE_BANNER-message", "Maintenance from 01:00 to 02:00. The app keeps working offline.");
+    await press(host, "Show the banner");
+    const sent = mutationsSent(api).find(c => /setFleetSwitch/.test(c.query));
+    must(sent && sent.variables.key === "MAINTENANCE_BANNER" && sent.variables.enabled === true && /01:00 to 02:00/.test(sent.variables.message), "did not send the banner");
+    must(text(host).includes("Maintenance banner: showing."), "does not say the banner shows");
+    must(text(host).includes("Maintenance from 01:00 to 02:00. The app keeps working offline."), "the message is not shown");
+    await press(host, "Take the banner down…");
+    await fill(host, "#switch-MAINTENANCE_BANNER-reason", "The upgrade finished early");
+    await press(host, "Take it down");
+    must(api.fixtures.fleetSwitches.find(w => w.key === "MAINTENANCE_BANNER").enabled === false, "the banner is still on");
+    must(text(host).includes("Maintenance banner: off."), "does not say the banner is down");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["configuration: pausing with an old sign-in reads sign in again", {reauth: true}, "configuration", async host => {
+    await press(host, "Pause…");
+    await fill(host, "#switch-PROVISIONING-reason", "Holding new organizations for a day");
+    await press(host, "Pause it");
+    must(alerts(host).some(a => a.includes("Sign in again to do this")), "does not ask to sign in again");
+  }],
+  ["configuration: an Engineer changes a fleet value and gives an organization its own", {}, "configuration", async (host, api) => {
+    await press(host, "Change the fleet value…", 1);
+    await fill(host, '[id="setting-sync.silentAfterHours-value"]', "800");
+    must(text(host).includes("Choose a value from 1 to 720 hours."), "a value past the limit is not refused on the form");
+    await fill(host, '[id="setting-sync.silentAfterHours-value"]', "36");
+    await fill(host, '[id="setting-sync.silentAfterHours-reason"]', "Two days still hid a dead PC");
+    await press(host, "Save the value");
+    must(api.fixtures.settings[1].value === 36 && text(host).includes("Saved: 36 hours for every organization without its own value."), "the value was not saved");
+    await press(host, "Give an organization its own value…", 1);
+    await fill(host, '[id="setting-sync.behindAfterMinutes-add-org"]', "8b3f4e5d-6c7b-4081-ac9d-1e2f3a4b5c6d");
+    await fill(host, '[id="setting-sync.behindAfterMinutes-add-value"]', "240");
+    await fill(host, '[id="setting-sync.behindAfterMinutes-add-reason"]', "Its one PC is only on in the evening");
+    await press(host, "Save its value");
+    must(api.fixtures.settings[2].overrides.some(o => o.value === 240), "the organization's value was not saved");
+    must(text(host).includes("Its one PC is only on in the evening"), "the organization's value is not listed");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["sync: silent and behind are worded from the settings, with the organization's own value", {}, "sync", async host => {
+    must(text(host).includes("No report for 24 hours."), "Lakeside's own silent value is not used");
+    must(text(host).includes("no push for 1 hour"), "the behind value is not used");
+    must(text(host).includes("This organization has its own value."), "does not say the organization has its own value");
+    must(!text(host).includes("three days"), "still says three days");
+  }],
+  ["announcements: a Viewer reads every announcement and changes none", {role: "VIEWER"}, "announcements", async host => {
+    must(text(host).includes("Writing, publishing and withdrawing announcements need the Ops or Engineer role."), "no role line");
+    must(!buttonsNamed(host, "Save as a draft").length, "a Viewer is offered a new announcement");
+    await press(host, "Open");
+    must(text(host).includes("Support answers from 10:00 to 16:00"), "the draft's message is not shown");
+    must(!buttonsNamed(host, "Publish").length && !buttonsNamed(host, "Withdraw…").length, "a Viewer is offered a change");
+  }],
+  ["announcements: a draft with no times cannot be published, and says why", {role: "OPS"}, "announcements", async host => {
+    await press(host, "Open");
+    must(buttonsNamed(host, "Publish")[0].disabled, "a draft with no times can be published");
+    must(text(host).includes("Set a start and an end before publishing."), "does not say why it cannot be published");
+  }],
+  ["announcements: Ops writes a draft for one organization and its vets, publishes it and withdraws it", {role: "OPS"}, "announcements", async (host, api) => {
+    must(buttonsNamed(host, "Save as a draft")[0].disabled, "an empty draft can be saved");
+    await fill(host, "#an-new-kind", "MAINTENANCE");
+    await fill(host, "#an-new-title", "UI test maintenance window");
+    await fill(host, "#an-new-body", "The app keeps working offline from 01:00 to 02:00.");
+    const tick = host.querySelector(`#an-new-orgs-${FIXTURE_ORG.id}`);
+    React.act(() => { tick.dispatchEvent(new window.MouseEvent("click", {bubbles: true})); });
+    const vet = host.querySelector("#an-new-roles-VET");
+    React.act(() => { vet.dispatchEvent(new window.MouseEvent("click", {bubbles: true})); });
+    await settle();
+    await fill(host, "#an-new-start", "2098-02-01T09:00");
+    await fill(host, "#an-new-end", "2098-02-01T08:00");
+    must(text(host).includes("The end must be after the start.") && buttonsNamed(host, "Save as a draft")[0].disabled, "an end before the start is not refused");
+    await fill(host, "#an-new-end", "2098-02-02T09:00");
+    await press(host, "Save as a draft");
+    const sent = mutationsSent(api).find(c => /createAnnouncement/.test(c.query));
+    must(sent && sent.variables.input.kind === "MAINTENANCE" && sent.variables.input.organizationIds[0] === FIXTURE_ORG.id && sent.variables.input.roles[0] === "VET" && sent.variables.input.ring === null, "did not send the draft and its audience");
+    must(text(host).includes("\"UI test maintenance window\" saved as a draft."), "does not say it was saved");
+    await press(host, "Open");
+    must(text(host).includes("Reaches Lakeside Veterinary Group, in every ring, for Vet."), "does not say who it reaches");
+    await press(host, "Publish");
+    must(text(host).includes("Published. Scheduled"), "does not say it is scheduled");
+    await press(host, "Withdraw…");
+    await press(host, "Withdraw it");
+    must(text(host).includes("Withdrawn. It is no longer shown."), "does not say it was withdrawn");
+    must(api.fixtures.announcements[0].stored === "WITHDRAWN", "it was not withdrawn");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["data requests: a Viewer reads every request and its steps and changes none", {role: "VIEWER"}, "data-requests", async host => {
+    must(text(host).includes("Logging a request and moving it on need the Ops or Engineer role."), "no role line");
+    must(text(host).includes("overdue"), "an overdue request is not marked");
+    await press(host, "Open");
+    must(text(host).includes("Export of every table started by an engineer.") || text(host).includes("the clinic admin is checking the owner's ID"), "the steps are not shown");
+    must(!buttonsNamed(host, "Save the step").length && !buttonsNamed(host, "Log the request").length, "a Viewer is offered a change");
+  }],
+  ["data requests: Ops logs a request, is stopped from typing contact details, moves it on and closes it", {role: "OPS"}, "data-requests", async (host, api) => {
+    must(text(host).includes("Never type names or contact details here"), "the form does not say to leave out names and contact details");
+    await fill(host, "#dr-new-org", FIXTURE_ORG.id);
+    await fill(host, "#dr-new-kind", "DELETE");
+    await fill(host, "#dr-new-subject", "UI test, owner on 98450 12345");
+    must(text(host).includes("That looks like a phone number.") && buttonsNamed(host, "Log the request")[0].disabled, "a phone number in the subject is not refused");
+    await fill(host, "#dr-new-subject", "UI test, pet owner client 0c7e…");
+    await fill(host, "#dr-new-by", "Clinic admin, for the owner");
+    await fill(host, "#dr-new-received", "2026-12-10");
+    await fill(host, "#dr-new-due", "2026-12-09");
+    must(text(host).includes("The due day cannot be before the day it was received.") && buttonsNamed(host, "Log the request")[0].disabled, "a due day before the received day is not refused");
+    await fill(host, "#dr-new-due", "2099-01-09");
+    await fill(host, "#dr-new-note", "Asked by phone; the clinic checks the owner's ID");
+    await press(host, "Log the request");
+    const sent = mutationsSent(api).find(c => /createDataRequest/.test(c.query));
+    must(sent && sent.variables.input.kind === "DELETE" && sent.variables.input.subject === "UI test, pet owner client 0c7e…" && /T/.test(sent.variables.input.dueAt), "did not send the request");
+    must(text(host).includes("DR-0004 logged as received."), "does not say it was logged");
+    await press(host, "Open");
+    const id = api.fixtures.dataRequests[0].id;
+    await fill(host, `#dr-${id}-status`, "WORKING");
+    await press(host, "Save the step");
+    must(text(host).includes("DR-0004 is now in progress."), "does not say it moved on");
+    await fill(host, `#dr-${id}-status`, "DONE");
+    must(text(host).includes("Done closes the request. A closed request does not reopen."), "does not warn that closing is final");
+    await fill(host, `#dr-${id}-note`, "Deleted by an engineer and checked");
+    await press(host, "Save the step");
+    must(text(host).includes("DR-0004 is now done. It is closed, so it has left the open list."), "does not say it is closed");
+    must(!buttonsNamed(host, "Save the step").length, "a closed request can still be moved");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["support: a Viewer reads every session and is told who may use one", {role: "VIEWER"}, "audit", async host => {
+    must(text(host).includes("Opening a support session needs the Ops or Engineer role."), "no role line");
+    must(text(host).includes("Checking the owner's patients before the export"), "the sessions are not listed");
+    await press(host, "Open", 1);
+    must(text(host).includes("Only ops@fleet.test, who opened it, can look up records in it or close it."), "does not say whose session it is");
+    must(!buttonsNamed(host, "Look up").length && !buttonsNamed(host, "Close the session").length, "a Viewer is offered a lookup or a close");
+  }],
+  ["support: an Engineer opens a session, looks up a client and closes it", {}, "audit", async (host, api) => {
+    must(text(host).includes("At most 60 minutes: the support.maxSessionMinutes setting on Configuration."), "does not say the longest session");
+    must([...host.querySelectorAll("#ss-open-minutes option")].map(o => o.value).join(",") === "15,30,60", "offers lengths past the setting");
+    await fill(host, "#ss-open-org", FIXTURE_ORG.id);
+    await fill(host, "#ss-open-minutes", "30");
+    await fill(host, "#ss-open-reason", "The owner says a reminder never went out");
+    await press(host, "Open for 30 minutes");
+    const sent = mutationsSent(api).find(c => /openSupportSession/.test(c.query));
+    must(sent && sent.variables.minutes === 30 && sent.variables.organizationId === FIXTURE_ORG.id, "did not send the session");
+    must(text(host).includes("Open into Lakeside Veterinary Group until"), "does not say it is open");
+    await press(host, "Open", 0);
+    const id = api.fixtures.supportSessions[0].id;
+    await fill(host, `#lk-${id}-id`, "not-an-id");
+    must(text(host).includes("A record id looks like") && buttonsNamed(host, "Look up")[0].disabled, "a malformed id can be looked up");
+    await fill(host, `#lk-${id}-id`, "0c7e5a1b-2d3f-4a5b-8c6d-7e8f9a0b1c2d");
+    await press(host, "Look up");
+    must(text(host).includes("Anita Menon") && text(host).includes("…4821") && text(host).includes("phone, preferred_channel"), "the record and its changes are not shown");
+    must(api.fixtures.supportSessions[0].lookupCount === 1, "the lookup was not made");
+    await fill(host, `#lk-${id}-id`, "11111111-2222-4333-8444-555555555555");
+    await press(host, "Look up");
+    must(text(host).includes("No client with id 11111111-2222-4333-8444-555555555555 in this organization."), "a missing record is not said");
+    await press(host, "Close the session");
+    must(api.fixtures.supportSessions[0].closedAt && text(host).includes("Closed. Nothing more can be looked up in it."), "the session was not closed");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["support: opening with an old sign-in reads sign in again", {reauth: true}, "audit", async host => {
+    await fill(host, "#ss-open-org", FIXTURE_ORG.id);
+    await fill(host, "#ss-open-reason", "The owner says a reminder never went out");
+    await press(host, "Open for 15 minutes");
+    must(alerts(host).some(a => a.includes("Sign in again to do this")), "does not ask to sign in again");
+  }],
+  ["support: the list filters by organization through the API", {}, "audit", async (host, api) => {
+    await fill(host, "#ss-org", "8b3f4e5d-6c7b-4081-ac9d-1e2f3a4b5c6d");
+    must(api.calls.some(c => /supportSessions/.test(c.query) && c.variables.organizationId === "8b3f4e5d-6c7b-4081-ac9d-1e2f3a4b5c6d"), "did not ask for one organization");
+    must(text(host).includes("Sync failures on the reception PC") && !text(host).includes("A receptionist cannot see a client's patients"), "shows another organization's sessions");
+  }],
+  ["organization flags: what each flag gives this organization and why; an Engineer overrides one", {}, `org-${FIXTURE_ORG.slug}-flags`, async (host, api) => {
+    must(text(host).includes("Ring 0 is in the flag's rollout."), "does not say a ring turned a flag on");
+    must(text(host).includes("An override for this organization."), "does not say an override decided a flag");
+    must(!text(host).includes("legacy_rx_sheet"), "an archived flag is listed");
+    await press(host, "Override…", 1);
+    await fill(host, "#of-visit_v2_flow-value", "off");
+    await fill(host, "#of-visit_v2_flow-reason", "The owner wants the old visit flow until March");
+    await press(host, "Save the override");
+    const sent = mutationsSent(api).find(c => /setFlagOverride/.test(c.query));
+    must(sent && sent.variables.key === "visit_v2_flow" && sent.variables.enabled === false && sent.variables.organizationId === FIXTURE_ORG.id, "did not send the override");
+    must(text(host).includes("The owner wants the old visit flow until March"), "the override is not shown");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["organization configuration: Ops reads; an Engineer gives the organization its own value", {role: "OPS"}, `org-${FIXTURE_ORG.slug}-config`, async host => {
+    must(text(host).includes("Giving this organization its own value needs the Engineer role."), "no role line");
+    must(text(host).includes("This organization's own value"), "does not say where a value comes from");
+    must(!buttonsNamed(host, "Give it its own value…").length, "Ops is offered a change");
+  }],
+  ["organization configuration: an Engineer sets and removes its own value", {}, `org-${FIXTURE_ORG.slug}-config`, async (host, api) => {
+    must(text(host).includes("The same for every organization: it is changed on Configuration."), "a setting with no per-organization value is not marked");
+    await press(host, "Give it its own value…");
+    await fill(host, '[id="os-sync.behindAfterMinutes-value"]', "30");
+    await fill(host, '[id="os-sync.behindAfterMinutes-reason"]', "A busy hospital wants to know sooner");
+    await press(host, "Save its value");
+    must(api.fixtures.settings[2].overrides.some(o => o.organizationId === FIXTURE_ORG.id && o.value === 30), "the value was not saved");
+    must(text(host).includes("30 minutes here."), "does not say the new value");
+    await press(host, "Remove…", 1);
+    await fill(host, '[id="os-sync.behindAfterMinutes-rm-reason"]', "Back to the fleet value now");
+    await press(host, "Remove its value");
+    must(!api.fixtures.settings[2].overrides.length, "the value was not removed");
+  }],
 ];
 
 async function main() {
@@ -409,6 +658,8 @@ async function main() {
     "organizations": "There are no organizations yet", "provisioning": "No operation has been queued yet.", "releases": "No organization has a built schema yet.", "backups": "No organization holds data yet.", "approvals": "Nobody has asked for a deletion or a restore yet.", "app-releases": "The release bucket is not readable", "reference-data": "There are no organizations yet",
     "sync": "The local API has no queues to read.", "jobs": "The admin API reports no scheduled jobs.", "security-events": "There are no organizations yet",
     "audit": "Nobody is on the team yet", "console-settings": "Nobody is on the team yet",
+    "flags": "There are no flags yet.", "configuration": "None. Every organization uses the fleet value.",
+    "announcements": "Nobody has written an announcement yet.", "data-requests": "Nobody has logged a data request yet.",
   };
   for (const name of WIRED) await run("empty " + name, <App initialRoute={name}/>, shows(EMPTY_SHOWS[name], SAMPLE_ONLY[name]));
   await run("empty app-releases versions", <App initialRoute="app-releases"/>, loaded("No device has reported a version yet."));
@@ -432,6 +683,11 @@ async function main() {
     ["releases", ["operations"], "Schema versions"], ["backups", ["backups"], "Peepal Tree Pet Clinic"],
     ["approvals", ["approvals"], "Ask to delete an organization"], ["approvals", ["organizations"], "Old Mill Vets"],
     ["app-releases", ["overview"], "5.2.1"], ["app-releases", ["appReleases"], "The fixture API was told to fail appReleases"],
+    ["sync", ["settings"], "Reception PC"], [`org-${FIXTURE_ORG.slug}-sync`, ["settings"], "ROW_VERSION_STALE"], ["overview", ["settings"], "Lakeside Veterinary Group"],
+    ["configuration", ["fleetSwitches"], "Clinics open six days a week"], ["configuration", ["settings"], "Outbound reminders"],
+    ["announcements", ["organizations"], "Maintenance on Saturday night"], ["data-requests", ["organizations"], "DR-0003"],
+    ["audit", ["supportSessions"], "Clinic audit log"], [`org-${FIXTURE_ORG.slug}-audit`, ["supportSessions"], "Audit log"],
+    [`org-${FIXTURE_ORG.slug}-flags`, ["featureFlags"], "Lakeside Veterinary Group"], [`org-${FIXTURE_ORG.slug}-config`, ["settings"], "Lakeside Veterinary Group"],
   ];
   for (const [name, failOnly, kept] of PARTIAL) {
     api.options.failOnly = failOnly;

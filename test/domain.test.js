@@ -14,16 +14,21 @@ import {restoreTestState, bytesLabel, overviewRowTone as backupRowTone, backupKp
 import {approvalChips, filterApprovals, timeLeft, nextStep, approveLabel, replaceApproval, deletableOrganizations} from "../src/features/approvals/domain/approvals.rules.js";
 import {roleAtLeast, canDo, ACTION_ROLE, NEEDS_FRESH_SIGN_IN} from "../src/shared/domain/fleetRoles.js";
 import {reasonProblem, actionProblem, needsFreshSignIn, MIN_REASON} from "../src/shared/domain/actions.js";
+import {resolveFlag, rolloutWords, flagKind, flagKeyProblem, descriptionProblem, settingFor, settingValueProblem, withUnit} from "../src/shared/domain/controls.js";
+import {audienceWords, statusChips, filterAnnouncements, announcementKpis, liveStatus, STAFF_ROLES, fromLocalInput, toLocalInput, formProblems as announcementProblems, EMPTY_ANNOUNCEMENT, toAnnouncementInput, publishProblem, canWithdraw, toForm} from "../src/features/announcements/domain/announcements.rules.js";
+import {requestChips, filterRequests, requestKpis, dueWords, nextStatuses, isClosed, contactProblem, emptyRequest, requestProblems, toDataRequestInput, today} from "../src/features/data-requests/domain/data-requests.rules.js";
+import {minuteChoices, supportOrgChoices, recordIdProblem, sessionState, minutesLeft, isMine} from "../src/features/audit/domain/audit.rules.js";
+import {liveFlagState, liveFlagChips, filterFlags, liveFlagKpis, flagChange, toFlagInput, overrideChoices} from "../src/features/flags/domain/flags.rules.js";
 import {orgStatus, operationStatus, approvalStatus, approvalAction, ringLabel} from "../src/shared/domain/tenancy.js";
 import {rolloutLabel, sizeLabel, shortHash, channelLabel, versionTag} from "../src/features/app-releases/domain/app-releases.rules.js";
 import {num, plural} from "../src/shared/domain/numbers.js";
-import {DEVICE_STATES, deviceState, deviceRowTone, syncKpis, deviceStateChips, versionChoices, versionShares, EMPTY_DEVICE_FILTER, THRESHOLDS_NOTE} from "../src/shared/domain/deviceState.js";
+import {DEVICE_STATES, deviceState, deviceRowTone, syncKpis, deviceStateChips, versionChoices, versionShares, EMPTY_DEVICE_FILTER, THRESHOLDS_NOTE, deviceThresholds, hoursWords, minutesWords} from "../src/shared/domain/deviceState.js";
 import {describeSchedule, formatDuration, jobState, runStatus, isUnhealthy, jobRowTone, filterJobs, jobChips, jobKpis} from "../src/features/jobs/domain/jobs.rules.js";
 import {queueRowTone, queuesCaption} from "../src/features/sync/domain/sync.rules.js";
 import {severityOf, eventRowTone, EMPTY_EVENT_FILTER, hasEventFilter, toEventFilter, securityKpis, typeShares} from "../src/features/security-events/domain/security-events.rules.js";
 import {lookReasons, needsALook, overviewRowTone, overviewChips, filterOverview, overviewKpis} from "../src/features/overview/domain/overview.rules.js";
 import {referenceTotals} from "../src/features/reference-data/domain/reference-data.rules.js";
-import {statusTone, statusLabel, WIRED_TABS} from "../src/features/org-detail/domain/org-detail.rules.js";
+import {statusTone, statusLabel, WIRED_TABS, orgFlags, orgFlagWhy, orgFlagCounts} from "../src/features/org-detail/domain/org-detail.rules.js";
 
 const ORGS = [
   {id: "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b", code: "lakeside"},
@@ -114,7 +119,7 @@ test("non-payment: day 30 restricts, nothing is ever read-only, and lateness alo
 });
 
 const DEFERRED = ["dataimport", "health", "incidents", "messages", "support", "adoption", "cost"];
-const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "releases", "backups", "audit", "approvals", "refdata", "appreleases", "settings"];
+const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "releases", "backups", "audit", "approvals", "refdata", "appreleases", "settings", "flags", "configuration", "announcements", "datarequests"];
 const menuIds = (mode, active) => menuFor(mode, active).flatMap(g => g.items.map(it => it.id));
 
 test("the seven deferred screens are not in the menu in either mode, and are still known pages", () => {
@@ -194,7 +199,7 @@ test("reference totals and clinic status pills", () => {
   assert.deepEqual(referenceTotals({datasets: [{rows: 5, clinicAdded: 1}, {rows: 7, clinicAdded: 0}], pendingCount: 2}), {datasets: 2, rows: 12, clinicAdded: 1, pending: 2});
   assert.deepEqual([statusTone("ACTIVE"), statusTone("PENDING"), statusTone("INACTIVE"), statusTone("SOMETHING_NEW")], ["ok", "info", "idle", "idle"]);
   assert.deepEqual([statusLabel("PENDING_SETUP"), statusLabel(null)], ["pending setup", "unknown"]);
-  assert.deepEqual(WIRED_TABS, ["overview", "clinics", "sync", "audit"]);
+  assert.deepEqual(WIRED_TABS, ["overview", "clinics", "sync", "config", "flags", "audit"]);
 });
 
 // ---- Phase 2: telemetry ----
@@ -266,19 +271,40 @@ test("a job's state is shown as the API gave it; the four unhealthy states are t
   assert.ok(jobKpis([]).every(k => k.tone === "idle"));
 });
 
-test("a device's state is the API's; Fleet only names it and gives the contract's meaning", () => {
+test("a device's state is the API's; silent and behind are worded from the two settings, never a fixed time", () => {
   assert.deepEqual(DEVICE_STATES.map(s => deviceState(s).label), ["Healthy", "Behind", "Failing", "Silent"]);
   assert.equal(deviceState("FAILING").meaning, "It holds changes it has stopped retrying.");
-  assert.equal(deviceState("SILENT").meaning, "No report for three days.");
-  assert.equal(deviceState("BEHIND").meaning, "Unsent changes and no successful push for an hour.");
+  assert.equal(deviceState("SILENT").meaning, "No report for longer than the silent setting.");
+  assert.equal(deviceState("BEHIND").meaning, "Unsent changes and no successful push for longer than the behind setting.");
+  const t = {silentAfterHours: 72, behindAfterMinutes: 60};
+  assert.equal(deviceState("SILENT", t).meaning, "No report for 3 days.");
+  assert.equal(deviceState("BEHIND", t).meaning, "Unsent changes and no successful push for 1 hour.");
+  assert.equal(deviceState("SILENT", {silentAfterHours: 30, behindAfterMinutes: 45}).meaning, "No report for 30 hours.");
+  assert.equal(deviceState("BEHIND", {silentAfterHours: 30, behindAfterMinutes: 45}).meaning, "Unsent changes and no successful push for 45 minutes.");
+  assert.equal(deviceState("FAILING", t).meaning, "It holds changes it has stopped retrying.");
   assert.deepEqual(deviceState("REVOKED_BY_OWNER"), {label: "Revoked by owner", tone: "idle", meaning: ""});
   assert.deepEqual(["HEALTHY", "BEHIND", "FAILING", "SILENT", "NEW"].map(deviceRowTone), [null, "warn", "crit", "warn", null]);
-  assert.match(THRESHOLDS_NOTE, /working values, not agreed policy/);
+  assert.match(THRESHOLDS_NOTE, /sync.silentAfterHours and sync.behindAfterMinutes settings/);
+  assert.doesNotMatch(THRESHOLDS_NOTE, /three days|an hour/);
+});
+
+test("device thresholds: an organization's own value wins over the fleet value, per setting", () => {
+  const setting = (key, value, overrides = []) => ({key, value, defaultValue: value, overrides});
+  const settings = [setting("support.maxSessionMinutes", 60), setting("sync.silentAfterHours", 48, [{organizationId: "o-1", value: 24}]), setting("sync.behindAfterMinutes", 60)];
+  assert.deepEqual(deviceThresholds(settings, "o-1"), {silentAfterHours: 24, behindAfterMinutes: 60, silentOwn: true, behindOwn: false, overrides: 1});
+  assert.deepEqual(deviceThresholds(settings, "o-2"), {silentAfterHours: 48, behindAfterMinutes: 60, silentOwn: false, behindOwn: false, overrides: 1});
+  assert.deepEqual(deviceThresholds(settings, null), {silentAfterHours: 48, behindAfterMinutes: 60, silentOwn: false, behindOwn: false, overrides: 1});
+  assert.equal(deviceThresholds([settings[0]], "o-1"), null, "a missing setting gives no thresholds, never a guess");
+  assert.equal(deviceThresholds(null), null);
+  assert.deepEqual([hoursWords(1), hoursWords(23), hoursWords(48), hoursWords(50), hoursWords(720)], ["1 hour", "23 hours", "2 days", "50 hours", "30 days"]);
+  assert.deepEqual([minutesWords(1), minutesWords(5), minutesWords(60), minutesWords(90), minutesWords(120)], ["1 minute", "5 minutes", "1 hour", "90 minutes", "2 hours"]);
 });
 
 test("sync numbers and chips come from the summary; chip counts go when another filter narrows the list", () => {
   const summary = {devices: 32, healthy: 18, behind: 4, failing: 5, silent: 5, pending: 293, failed: 11, versions: []};
   assert.deepEqual(syncKpis(summary).map(k => [k.label, k.value]), [["Devices", "32"], ["Failing", "5"], ["Silent", "5"], ["Behind", "4"], ["Unsent changes", "293"], ["Changes given up", "11"]]);
+  assert.deepEqual(syncKpis(summary).slice(2, 4).map(k => k.sub), ["no report for longer than the silent setting", "unsent changes, no push for longer than the behind setting"]);
+  assert.deepEqual(syncKpis(summary, {silentAfterHours: 24, behindAfterMinutes: 30}).slice(2, 4).map(k => k.sub), ["no report for 24 hours", "unsent changes, no push for 30 minutes"]);
   const none = syncKpis({devices: 0, healthy: 0, behind: 0, failing: 0, silent: 0, pending: 0, failed: 0, versions: []});
   assert.equal(none[0].sub, "none has reported yet");
   assert.ok(none.every(k => k.tone === "idle"));
@@ -365,11 +391,12 @@ test("roles: Viewer < Ops < Engineer, and an unknown role can do nothing", () =>
 });
 
 test("roles: each change has the role the admin API's handler map gives it", () => {
-  assert.deepEqual(Object.entries(ACTION_ROLE).filter(([, r]) => r === "OPS").map(([a]) => a).sort(), ["inviteOwner", "markLive", "provision", "resume", "retryProvisioning", "suspend"]);
-  assert.deepEqual(Object.entries(ACTION_ROLE).filter(([, r]) => r === "ENGINEER").map(([a]) => a).sort(), ["decideApproval", "requestApproval", "runMigrations", "setRing"]);
+  assert.deepEqual(Object.entries(ACTION_ROLE).filter(([, r]) => r === "OPS").map(([a]) => a).sort(), ["announce", "dataRequest", "inviteOwner", "markLive", "openSupport", "provision", "resume", "retryProvisioning", "suspend"]);
+  assert.deepEqual(Object.entries(ACTION_ROLE).filter(([, r]) => r === "ENGINEER").map(([a]) => a).sort(), ["archiveFlag", "changeFlag", "createFlag", "decideApproval", "overrideFlag", "overrideSetting", "requestApproval", "runMigrations", "setRing", "setSetting", "setSwitch"]);
   assert.ok(canDo("OPS", "suspend") && !canDo("OPS", "setRing") && !canDo("VIEWER", "provision") && canDo("ENGINEER", "decideApproval"));
   assert.equal(canDo("ENGINEER", "dropEverything"), false);
-  assert.deepEqual(NEEDS_FRESH_SIGN_IN, ["suspend", "resume", "runMigrations", "requestApproval", "decideApproval"]);
+  assert.ok(canDo("OPS", "announce") && canDo("OPS", "openSupport") && !canDo("OPS", "setSwitch") && !canDo("VIEWER", "dataRequest") && canDo("ENGINEER", "overrideFlag"));
+  assert.deepEqual(NEEDS_FRESH_SIGN_IN, ["suspend", "resume", "runMigrations", "requestApproval", "decideApproval", "setSwitch", "openSupport"]);
 });
 
 test("a reason is at least 10 characters once trimmed", () => {
@@ -386,6 +413,8 @@ test("a refused change: an old sign-in, a second person, a role, a conflict", ()
   assert.ok(!needsFreshSignIn(err("FORBIDDEN", {requiredRole: "OPS"})));
   assert.equal(actionProblem(err("FORBIDDEN", {reason: "REAUTH_REQUIRED"})).title, "Sign in again to do this");
   assert.equal(actionProblem(err("FORBIDDEN", {reason: "SECOND_PERSON_REQUIRED"})).title, "A second Engineer must decide this");
+  assert.equal(actionProblem(err("FORBIDDEN", {reason: "NOT_YOUR_SESSION"})).title, "Only the person who opened this session can use it");
+  assert.equal(actionProblem(err("FORBIDDEN", {reason: "SESSION_ENDED"})).title, "This support session has ended");
   assert.equal(actionProblem(err("FORBIDDEN", null)).title, "Your role does not allow this");
   assert.deepEqual(actionProblem(err("CONFLICT", null, "Only a live organization can be suspended.")), {title: "Not done", text: "Only a live organization can be suspended.", code: "CONFLICT"});
   assert.equal(actionProblem(null).code, "INTERNAL");
@@ -506,4 +535,168 @@ test("approvals: what happens next is said from the action and the status", () =
   assert.deepEqual(replaceApproval([{id: 1, s: "a"}], {id: 2, s: "b"}).map(a => a.id), [2, 1]);
   assert.deepEqual(replaceApproval([{id: 1, s: "a"}], {id: 1, s: "b"}), [{id: 1, s: "b"}]);
   assert.deepEqual(deletableOrganizations([{status: "LIVE"}, {status: "DELETED"}]), [{status: "LIVE"}]);
+});
+
+// ---- Phase 4 ----
+test("a flag for one organization: an override wins, then the rollout ring, then the default", () => {
+  const flag = {defaultEnabled: false, rolloutRing: 1, overrides: [{organizationId: "o-c", enabled: false}]};
+  assert.deepEqual(resolveFlag(flag, {id: "o-a", ring: 0}), {on: true, source: "ring", override: null});
+  assert.deepEqual(resolveFlag(flag, {id: "o-b", ring: 1}).source, "ring");
+  assert.deepEqual(resolveFlag(flag, {id: "o-d", ring: 2}), {on: false, source: "default", override: null});
+  assert.deepEqual(resolveFlag(flag, {id: "o-c", ring: 0}), {on: false, source: "override", override: flag.overrides[0]}, "an override beats the ring");
+  assert.equal(resolveFlag({...flag, rolloutRing: null, defaultEnabled: true}, {id: "o-a", ring: 0}).source, "default", "rings do not decide a flag without a rollout ring");
+  assert.equal(resolveFlag({...flag, defaultEnabled: true}, {id: "o-d", ring: 2}).on, true, "outside the rollout the default still applies");
+  assert.equal(resolveFlag(flag, {id: "o-x", ring: null}).source, "default", "an organization with no ring follows the default");
+  assert.deepEqual([null, 0, 1, 2].map(rolloutWords), ["Rings do not decide", "Ring 0", "Rings 0 and 1", "Rings 0 to 2"]);
+  assert.deepEqual(flagKind("KILL_SWITCH"), {label: "Kill switch", tone: "warn"});
+  assert.equal(flagKind("NEW_KIND").label, "NEW_KIND");
+});
+
+test("a flag key and description are checked as the admin API checks them", () => {
+  assert.equal(flagKeyProblem("visit_v2_flow"), null);
+  for (const bad of ["", "ab", "Visit", "2fast", "has-dash", "x".repeat(81)]) assert.ok(flagKeyProblem(bad), bad);
+  assert.equal(descriptionProblem("Six-stage visit flow"), null);
+  assert.ok(descriptionProblem("   abc  ") && descriptionProblem("x".repeat(301)));
+});
+
+test("a setting for one organization: its own value, else the fleet value; values stay inside the limits", () => {
+  const s = {key: "sync.silentAfterHours", value: 48, defaultValue: 72, min: 1, max: 720, unit: "hours", overrides: [{organizationId: "o-a", value: 24}]};
+  assert.deepEqual(settingFor(s, "o-a"), {value: 24, source: "own", override: s.overrides[0]});
+  assert.deepEqual(settingFor(s, "o-b"), {value: 48, source: "fleet", override: null});
+  assert.equal(settingFor({...s, value: 72}, "o-b").source, "default");
+  assert.equal(settingValueProblem(s, "24"), null);
+  assert.equal(settingValueProblem(s, " 720 "), null);
+  assert.equal(settingValueProblem(s, "0"), "Choose a value from 1 to 720 hours.");
+  assert.equal(settingValueProblem(s, "721"), "Choose a value from 1 to 720 hours.");
+  assert.equal(settingValueProblem(s, "1.5"), "Enter a whole number.");
+  assert.equal(settingValueProblem(s, ""), "Enter a whole number.");
+  assert.equal(withUnit(1440, "minutes"), "1,440 minutes");
+});
+
+test("flags page: states, chips and headline numbers from the API's counts; an edit sends only what changed", () => {
+  const f = (key, enabledCount, more = {}) => ({key, kind: "RELEASE", enabledCount, organizationCount: 3, rolloutRing: null, defaultEnabled: false, overrides: [], archived: false, description: "Something", ...more});
+  const flags = [f("a", 0), f("b", 3), f("c", 1, {overrides: [{organizationId: "o"}]}), f("d", 2, {rolloutRing: 0, kind: "KILL_SWITCH"}), f("e", 3, {archived: true})];
+  assert.deepEqual(flags.map(x => liveFlagState(x).id), ["off", "on", "some", "some", "archived"]);
+  assert.equal(liveFlagState(f("z", 0, {organizationCount: 0})).id, "none");
+  assert.deepEqual(liveFlagChips(flags).map(c => [c.id, c.n]), [["all", 5], ["some", 2], ["overrides", 1], ["archived", 1]]);
+  assert.deepEqual(liveFlagChips(flags.slice(0, 4)).map(c => c.id), ["all", "some", "overrides"], "no archived chip when none are shown");
+  assert.deepEqual(filterFlags(flags, "some").map(x => x.key), ["c", "d"]);
+  assert.deepEqual(filterFlags(flags, "archived").map(x => x.key), ["e"]);
+  assert.equal(filterFlags(flags, "all").length, 5);
+  assert.deepEqual(liveFlagKpis(flags).map(k => [k.label, k.value, k.sub]), [
+    ["Flags", "4", "1 kill switches"], ["On for some", "2", "by ring or override"], ["Rolled out by ring", "1", "rings decide them"], ["Overrides", "1", "on 1 flags"],
+  ]);
+  const flag = {description: "Old words", defaultEnabled: false, rolloutRing: 1};
+  assert.equal(flagChange(flag, {description: "Old words", defaultEnabled: "off", rolloutRing: "1"}), null);
+  assert.deepEqual(flagChange(flag, {description: " New words ", defaultEnabled: "on", rolloutRing: ""}), {description: "New words", defaultEnabled: true, rolloutRing: -1});
+  assert.deepEqual(flagChange({...flag, rolloutRing: null}, {description: "Old words", defaultEnabled: "off", rolloutRing: "2"}), {rolloutRing: 2});
+  assert.deepEqual(toFlagInput({key: " k_one ", description: " d ", kind: "OPS", defaultEnabled: "on", rolloutRing: ""}), {key: "k_one", description: "d", kind: "OPS", defaultEnabled: true, rolloutRing: null});
+  const orgs = [{id: "o", status: "LIVE"}, {id: "p", status: "DELETED"}, {id: "q", status: "PROVISIONING"}];
+  assert.deepEqual(overrideChoices(orgs, flags[2]).map(o => o.id), ["q"], "not deleted, and not one that already has an override");
+});
+
+test("announcements: who one reaches in words, and the status chips and numbers", () => {
+  const orgs = [{id: "o-a", name: "Lakeside"}, {id: "o-b", name: "North Gate"}];
+  const a = {organizationIds: [], ring: null, roles: []};
+  assert.equal(audienceWords(a, orgs).line, "Every organization · every ring · every staff role");
+  assert.equal(audienceWords({organizationIds: ["o-a", "o-b"], ring: 0, roles: ["VET", "PLATFORM_ADMIN"]}, orgs).line, "Lakeside, North Gate · ring 0 · Vet, Organization owner");
+  assert.equal(audienceWords({organizationIds: ["o-a", "o-x"], ring: 2, roles: ["NEW_ROLE"]}, orgs).line, "2 organizations · ring 2 · NEW_ROLE", "an unknown id is counted, never guessed");
+  assert.equal(audienceWords({organizationIds: ["o-a"], ring: null, roles: []}, null).who, "1 organization");
+  const list = ["DRAFT", "LIVE", "LIVE", "ENDED", "WITHDRAWN", "SCHEDULED"].map((status, i) => ({id: String(i), status}));
+  assert.deepEqual(statusChips(list).map(c => [c.id, c.n]), [["all", 6], ["LIVE", 2], ["SCHEDULED", 1], ["DRAFT", 1], ["ENDED", 1], ["WITHDRAWN", 1]]);
+  assert.deepEqual(filterAnnouncements(list, "LIVE").map(x => x.id), ["1", "2"]);
+  assert.deepEqual(announcementKpis(list).map(k => k.value), ["2", "1", "1", "2"]);
+  assert.equal(liveStatus("PAUSED").label, "PAUSED");
+  assert.equal(STAFF_ROLES.length, 10);
+  assert.ok(!STAFF_ROLES.some(r => r.value === "CLIENT"), "clients never see an announcement");
+});
+
+test("announcements: the form's times are the viewer's own, its limits are the API's, and publishing needs both times ahead", () => {
+  const iso = fromLocalInput("2098-02-01T09:30");
+  assert.equal(toLocalInput(iso), "2098-02-01T09:30", "a time goes out and comes back the same");
+  assert.equal(new Date(iso).getHours(), 9, "read in the viewer's own time zone");
+  assert.deepEqual([fromLocalInput(""), fromLocalInput("2098-02-01"), toLocalInput(null), toLocalInput("nonsense")], [null, null, "", ""]);
+  assert.deepEqual(announcementProblems(EMPTY_ANNOUNCEMENT), {title: "A title of 3 to 150 characters.", body: "A message of 3 to 2,000 characters."});
+  const ok = {...EMPTY_ANNOUNCEMENT, title: "Maintenance", body: "Back soon", startsAt: "2098-02-01T09:00", endsAt: "2098-02-01T08:00"};
+  assert.deepEqual(announcementProblems(ok), {endsAt: "The end must be after the start."});
+  assert.deepEqual(announcementProblems({...ok, endsAt: "2098-02-01T10:00"}), {});
+  assert.deepEqual(announcementProblems({...ok, startsAt: "", endsAt: ""}), {}, "a draft may have no times");
+  assert.deepEqual(toAnnouncementInput({...ok, title: " Maintenance ", ring: "1", organizationIds: ["o-a"], roles: ["VET"], endsAt: "2098-02-01T10:00"}), {
+    kind: "NOTICE", title: "Maintenance", body: "Back soon", organizationIds: ["o-a"], ring: 1, roles: ["VET"], startsAt: fromLocalInput("2098-02-01T09:00"), endsAt: fromLocalInput("2098-02-01T10:00"),
+  });
+  assert.deepEqual(toAnnouncementInput({...ok, startsAt: "", endsAt: ""}).startsAt, null);
+  const now = Date.parse("2026-12-17T00:00:00.000Z");
+  assert.equal(publishProblem({status: "DRAFT", startsAt: null, endsAt: null}, now), "Set a start and an end before publishing.");
+  assert.equal(publishProblem({status: "DRAFT", startsAt: "2026-01-01T00:00:00Z", endsAt: "2026-02-01T00:00:00Z"}, now), "Its end has passed. Change the end first.");
+  assert.equal(publishProblem({status: "DRAFT", startsAt: "2026-01-01T00:00:00Z", endsAt: "2027-02-01T00:00:00Z"}, now), null, "a start in the past is fine: it goes live at once");
+  assert.equal(publishProblem({status: "LIVE"}, now), "Only a draft can be published.");
+  assert.deepEqual(["DRAFT", "LIVE", "WITHDRAWN"].map(status => canWithdraw({status})), [true, true, false]);
+  assert.deepEqual(toForm({kind: "NOTICE", title: "t", body: "b", organizationIds: ["o"], ring: 0, roles: [], startsAt: null, endsAt: iso}).ring, "0");
+});
+
+test("data requests: chips, numbers, due words, where a request can go next, and closing", () => {
+  const r = (id, status, overdue, more = {}) => ({id, status, overdue, closedAt: ["DONE", "REFUSED"].includes(status) ? "2026-12-01T00:00:00Z" : null, dueAt: "2026-12-20T18:29:59Z", ...more});
+  const list = [r("a", "RECEIVED", false), r("b", "VERIFYING", true), r("c", "WORKING", false), r("d", "DONE", false), r("e", "REFUSED", false)];
+  assert.deepEqual(requestChips(list).map(c => [c.id, c.n]), [["open", 3], ["overdue", 1], ["DONE", 1], ["REFUSED", 1], ["all", 5]]);
+  assert.deepEqual(filterRequests(list, "open").map(x => x.id), ["a", "b", "c"]);
+  assert.deepEqual(filterRequests(list, "overdue").map(x => x.id), ["b"]);
+  assert.deepEqual(requestKpis(list).map(k => [k.value, k.tone]), [["3", "info"], ["1", "crit"], ["1", "idle"], ["1", "idle"]]);
+  assert.equal(requestKpis(list)[0].sub, "1 received · 1 verifying · 1 in progress");
+  const now = Date.parse("2026-12-17T00:00:00Z");
+  assert.equal(dueWords(r("x", "WORKING", false), now), "due in 3 days");
+  assert.equal(dueWords(r("x", "WORKING", false, {dueAt: "2026-12-17T10:00:00Z"}), now), "due within a day");
+  assert.equal(dueWords(r("x", "WORKING", true, {dueAt: "2026-12-10T00:00:00Z"}), now), "7 days overdue");
+  assert.equal(dueWords(r("x", "DONE", false), now), "closed");
+  assert.deepEqual(nextStatuses(r("x", "VERIFYING", false)), ["RECEIVED", "WORKING", "DONE", "REFUSED"]);
+  assert.deepEqual(nextStatuses(r("x", "DONE", false)), [], "a closed request goes nowhere");
+  assert.equal(isClosed({status: "WORKING", closedAt: null}), false);
+});
+
+test("data requests: the form keeps contact details out, checks the dates, and sends whole days in the viewer's time zone", () => {
+  assert.match(contactProblem("Owner at anita@example.in"), /email address/);
+  assert.match(contactProblem("Owner on +91 98450 12345"), /phone number/);
+  assert.equal(contactProblem("Pet owner, client 4f2a…"), null);
+  assert.equal(contactProblem("Visit 2026-12-01"), null, "a date is not a phone number");
+  const form = {...emptyRequest(), receivedDay: "2026-12-10"};
+  assert.deepEqual(Object.keys(requestProblems(form)).sort(), ["dueDay", "organizationId", "requestedBy", "subject"]);
+  const good = {...form, organizationId: "o-a", subject: "Pet owner, client 4f2a…", requestedBy: "Clinic admin", dueDay: "2026-12-24", note: " Came by phone "};
+  assert.deepEqual(requestProblems(good), {});
+  assert.equal(requestProblems({...good, dueDay: "2026-12-09"}).dueDay, "The due day cannot be before the day it was received.");
+  assert.match(requestProblems({...good, requestedBy: "anita@example.in"}).requestedBy, /email address/);
+  const input = toDataRequestInput(good);
+  assert.deepEqual(Object.keys(input), ["organizationId", "kind", "subject", "requestedBy", "receivedAt", "dueAt", "note"]);
+  assert.equal(new Date(input.receivedAt).getHours(), 0);
+  assert.deepEqual([new Date(input.dueAt).getHours(), new Date(input.dueAt).getMinutes()], [23, 59], "due at the end of its day");
+  assert.equal(input.note, "Came by phone");
+  assert.equal("note" in toDataRequestInput({...good, note: "  "}), false);
+  assert.match(today(new Date(2026, 0, 5)), /^2026-01-05$/);
+});
+
+test("support sessions: lengths up to the setting, organizations with data, record ids, and the state in words", () => {
+  assert.deepEqual(minuteChoices(60), [15, 30, 60]);
+  assert.deepEqual(minuteChoices(240), [15, 30, 60, 90, 120, 180, 240]);
+  assert.deepEqual(minuteChoices(45), [15, 30, 45], "the setting itself is always offered");
+  assert.deepEqual(minuteChoices(null), [15, 30, 60], "unknown: the built-in default");
+  assert.deepEqual(supportOrgChoices([{id: "a", schemaReady: true, status: "LIVE"}, {id: "b", schemaReady: false, status: "PROVISIONING"}, {id: "c", schemaReady: true, status: "DELETED"}, {id: "d", schemaReady: true, status: "SUSPENDED"}]).map(o => o.id), ["a", "d"]);
+  assert.equal(recordIdProblem(" 0c7e5a1b-2d3f-4a5b-8c6d-7e8f9a0b1c2d "), null);
+  assert.match(recordIdProblem("4f2a"), /looks like/);
+  assert.deepEqual([{active: true}, {active: false, closedAt: "x"}, {active: false, closedAt: null}].map(s => sessionState(s).label), ["Active", "Closed", "Ended by itself"]);
+  const now = Date.parse("2026-12-17T10:00:00Z");
+  assert.deepEqual(["2026-12-17T10:14:10Z", "2026-12-17T11:30:00Z", "2026-12-17T09:00:00Z"].map(iso => minutesLeft(iso, now)), ["15 min left", "1 hr 30 min left", "ending now"]);
+  assert.ok(isMine({staff: "a@x"}, "a@x") && !isMine({staff: "a@x"}, "b@x") && !isMine({staff: "a@x"}, null));
+});
+
+test("an organization's flags: what each gives it and why, archived flags left out", () => {
+  const org = {id: "o-a", ring: 1};
+  const flags = [
+    {key: "a", archived: false, defaultEnabled: false, rolloutRing: 1, overrides: []},
+    {key: "b", archived: false, defaultEnabled: true, rolloutRing: 0, overrides: []},
+    {key: "c", archived: false, defaultEnabled: false, rolloutRing: null, overrides: [{organizationId: "o-a", enabled: true}]},
+    {key: "d", archived: false, defaultEnabled: false, rolloutRing: null, overrides: []},
+    {key: "e", archived: true, defaultEnabled: true, rolloutRing: null, overrides: []},
+  ];
+  const rows = orgFlags(flags, org);
+  assert.deepEqual(rows.map(r => [r.flag.key, r.on, r.source]), [["a", true, "ring"], ["b", true, "default"], ["c", true, "override"], ["d", false, "default"]]);
+  assert.deepEqual(rows.map(r => orgFlagWhy(r, org)), ["Ring 1 is in the flag's rollout.", "Ring 1 is outside the rollout, so the default applies.", "An override for this organization.", "The flag's default."]);
+  assert.deepEqual(orgFlagCounts(rows), {on: 3, overrides: 1, total: 4});
 });

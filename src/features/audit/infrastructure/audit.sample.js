@@ -1,5 +1,4 @@
-// audit.sample.js — sample data for sample mode, shaped like the admin API. Support sessions have no API yet,
-// so they are sample data in every mode and the page says so.
+// audit.sample.js — sample data for sample mode, shaped like the admin API, and the design's support sessions.
 import {ORGS, SESSIONS} from "../../../shared/infrastructure/mockAdminApi.js";
 
 const at = (day, time) => `2026-12-${day}T${time}+05:30`;

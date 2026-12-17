@@ -302,6 +302,92 @@ const approvals = [
   approval("ap-6", "DELETE_ORGANIZATION", "EXPIRED", ORG_A, "Lakeside Veterinary Group", "2026-11-20T09:00:00.000Z", {reason: "Asked by mistake during a test of the form."}),
 ];
 
+// Phase 4. Times far from today (2020, 2098, 2099) keep each status stable whatever day the checks run.
+const LATER = "2099-01-01T00:00:00.000Z";
+const flagOverride = (organizationId, organizationName, enabled, reason, setAt) => ({organizationId, organizationName, enabled, reason, setByEmail: "engineer@fleet.test", setAt});
+const flag = (key, description, kind, defaultEnabled, rolloutRing, overrides, more = {}) => ({
+  key, description, kind, defaultEnabled, rolloutRing, overrides, createdByEmail: "engineer@fleet.test",
+  createdAt: "2026-11-02T05:00:00.000Z", updatedAt: "2026-12-08T05:00:00.000Z", archivedAt: null, ...more,
+});
+// enabledCount and organizationCount are worked out by the fixture API from the organizations, as the API does.
+const featureFlags = [
+  flag("ai_form_drafts", "Voice to form draft during a visit", "RELEASE", false, null, [flagOverride(ORG_A, "Lakeside Veterinary Group", true, "Trial agreed with the owner in writing", "2026-12-07T06:00:00.000Z")]),
+  flag("reminder_sms", "Outbound SMS reminders", "KILL_SWITCH", true, null, [flagOverride(ORG_C, "Peepal Tree Pet Clinic", false, "Unpaid past day 30, so SMS is stopped", "2026-10-03T06:00:00.000Z")]),
+  flag("visit_v2_flow", "Six-stage visit flow with sign-off", "RELEASE", false, 0, []),
+  flag("legacy_rx_sheet", "The old prescription printout", "OPS", true, null, [], {archivedAt: "2026-12-01T05:00:00.000Z"}),
+];
+
+const fleetSwitches = [
+  {key: "MAINTENANCE_BANNER", enabled: false, message: null, reason: null, changedByEmail: null, changedAt: null},
+  {key: "MIGRATIONS", enabled: true, message: null, reason: null, changedByEmail: null, changedAt: null},
+  {key: "OUTBOUND_REMINDERS", enabled: false, message: null, reason: "The SMS provider is failing; holding reminders until it recovers", changedByEmail: "engineer@fleet.test", changedAt: "2026-12-10T08:15:00.000Z"},
+  {key: "PROVISIONING", enabled: true, message: null, reason: null, changedByEmail: null, changedAt: null},
+];
+
+const settingOverride = (organizationId, organizationName, value, reason) => ({organizationId, organizationName, value, reason, changedByEmail: "engineer@fleet.test", changedAt: "2026-12-06T07:00:00.000Z"});
+const settings = [
+  {key: "support.maxSessionMinutes", label: "Longest support session", unit: "minutes", min: 15, max: 240, defaultValue: 60, value: 60, usedBy: "Support sessions", overridable: false,
+    reason: null, changedByEmail: null, changedAt: null, overrides: []},
+  {key: "sync.silentAfterHours", label: "A device counts as silent after no report for", unit: "hours", min: 1, max: 720, defaultValue: 72, value: 48, usedBy: "Sync and queues, Fleet overview", overridable: true,
+    reason: "Clinics open six days a week; three days hid a dead reception PC", changedByEmail: "engineer@fleet.test", changedAt: "2026-12-05T07:00:00.000Z",
+    overrides: [settingOverride(ORG_A, "Lakeside Veterinary Group", 24, "A 24-hour hospital; we want to hear within a day")]},
+  {key: "sync.behindAfterMinutes", label: "A device with unsent changes counts as behind after no push for", unit: "minutes", min: 5, max: 1440, defaultValue: 60, value: 60, usedBy: "Sync and queues, Fleet overview", overridable: true,
+    reason: null, changedByEmail: null, changedAt: null, overrides: []},
+];
+
+// `published` is the stored state; the fixture API works out SCHEDULED, LIVE and ENDED from the times, as the API does.
+const announcement = (id, kind, title, body, published, more = {}) => ({
+  id, kind, title, body, organizationIds: [], ring: null, roles: [], startsAt: null, endsAt: null, stored: published,
+  createdByEmail: "ops@fleet.test", publishedByEmail: null, publishedAt: null, createdAt: "2026-12-01T05:00:00.000Z", ...more,
+});
+const announcements = [
+  announcement("an-5", "NOTICE", "Support hours over Pongal", "Support answers from 10:00 to 16:00 on 14 and 15 January.", "DRAFT", {createdAt: "2026-12-10T05:00:00.000Z"}),
+  announcement("an-4", "WHATS_NEW", "Snooze a reminder from the visit screen", "Vets can now snooze a reminder for a day or a week without leaving the visit.", "PUBLISHED",
+    {organizationIds: [ORG_A], ring: 0, roles: ["VET", "RECEPTIONIST"], startsAt: "2098-01-01T03:30:00.000Z", endsAt: LATER, publishedByEmail: "ops@fleet.test", publishedAt: "2026-12-09T05:00:00.000Z", createdAt: "2026-12-09T04:00:00.000Z"}),
+  announcement("an-3", "MAINTENANCE", "Maintenance on Saturday night", "The clinic app keeps working offline from 01:00 to 02:00. Changes sync when it ends.", "PUBLISHED",
+    {startsAt: "2026-12-01T00:00:00.000Z", endsAt: LATER, publishedByEmail: "ops@fleet.test", publishedAt: "2026-12-01T05:30:00.000Z", createdAt: "2026-11-30T05:00:00.000Z"}),
+  announcement("an-2", "BILLING", "New invoice numbers from April", "Invoices carry a new number format from 1 April.", "PUBLISHED",
+    {roles: ["CLINIC_ADMIN", "FINANCE"], startsAt: "2020-03-01T00:00:00.000Z", endsAt: "2020-04-01T00:00:00.000Z", publishedByEmail: "ops@fleet.test", publishedAt: "2020-02-28T05:00:00.000Z", createdAt: "2020-02-27T05:00:00.000Z"}),
+  announcement("an-1", "NOTICE", "Sync delays this morning", "Sync was slow this morning and has recovered.", "WITHDRAWN",
+    {startsAt: "2026-11-02T00:00:00.000Z", endsAt: "2026-11-03T00:00:00.000Z", publishedByEmail: "ops@fleet.test", publishedAt: "2026-11-02T04:00:00.000Z", createdAt: "2026-11-02T03:00:00.000Z"}),
+];
+
+// `active` is worked out by the fixture API from closedAt and expiresAt, as the API does.
+const session = (id, organizationId, organizationName, staffEmail, reason, openedAt, expiresAt, more = {}) => ({
+  id, organizationId, organizationName, staffEmail, reason, openedAt, expiresAt, closedAt: null, lookupCount: 0, ...more,
+});
+const supportSessions = [
+  session("ss-4", ORG_A, "Lakeside Veterinary Group", "engineer@fleet.test", "The owner says a vaccination reminder never went out", "2026-12-10T09:30:00.000Z", LATER, {lookupCount: 2}),
+  session("ss-3", ORG_C, "Peepal Tree Pet Clinic", "ops@fleet.test", "Checking the owner's patients before the export", "2026-12-10T09:00:00.000Z", LATER, {lookupCount: 1}),
+  session("ss-2", ORG_A, "Lakeside Veterinary Group", "ops@fleet.test", "A receptionist cannot see a client's patients", "2026-12-08T10:00:00.000Z", "2026-12-08T10:30:00.000Z", {closedAt: "2026-12-08T10:20:00.000Z", lookupCount: 3}),
+  session("ss-1", ORG_C, "Peepal Tree Pet Clinic", "engineer@fleet.test", "Sync failures on the reception PC", "2026-12-05T06:00:00.000Z", "2026-12-05T07:00:00.000Z"),
+];
+// What a lookup finds, by record id. Contact details arrive cut to their last four characters.
+const supportRecords = {
+  "0c7e5a1b-2d3f-4a5b-8c6d-7e8f9a0b1c2d": {entity: "CLIENT", fields: [
+    {label: "Name", value: "Anita Menon"}, {label: "Phone", value: "…4821"}, {label: "Email", value: "…l.in"}, {label: "Status", value: "ACTIVE"},
+    {label: "Patients", value: "2"}, {label: "Clinics", value: "1"}, {label: "Row version", value: "7"}, {label: "Created", value: "2025-04-02 10:12:00+05:30"},
+    {label: "Last changed", value: "2026-12-09 16:40:00+05:30"}, {label: "Deleted", value: null},
+  ], changes: [
+    {occurredAt: "2026-12-09T11:10:00.000Z", action: "UPDATE", actorName: "Arjun Nambiar", changedFieldNames: ["phone", "preferred_channel"]},
+    {occurredAt: "2025-04-02T04:42:00.000Z", action: "CREATE", actorName: null, changedFieldNames: []},
+  ]},
+};
+
+const dataRequestEvent = (status, note, staffEmail, createdAt) => ({status, note, staffEmail, createdAt});
+// `overdue` is worked out by the fixture API from dueAt and closedAt, as the API does.
+const dataRequests = [
+  {id: "dr-3", reference: "DR-0003", organizationId: ORG_A, organizationName: "Lakeside Veterinary Group", kind: "EXPORT", subject: "Pet owner, client 0c7e…",
+    requestedBy: "Clinic admin, for the owner", receivedAt: "2026-11-20T04:30:00.000Z", dueAt: "2026-12-01T18:29:59.000Z", status: "VERIFYING", closedAt: null,
+    events: [dataRequestEvent("RECEIVED", "Asked by phone; the clinic admin is checking the owner's ID.", "ops@fleet.test", "2026-11-20T05:00:00.000Z"), dataRequestEvent("VERIFYING", null, "ops@fleet.test", "2026-11-21T05:00:00.000Z")]},
+  {id: "dr-2", reference: "DR-0002", organizationId: ORG_C, organizationName: "Peepal Tree Pet Clinic", kind: "OFFBOARD", subject: "Whole organization",
+    requestedBy: "Owner, by email", receivedAt: "2026-12-09T04:30:00.000Z", dueAt: "2098-01-08T18:29:59.000Z", status: "WORKING", closedAt: null,
+    events: [dataRequestEvent("RECEIVED", null, "ops@fleet.test", "2026-12-09T05:00:00.000Z"), dataRequestEvent("WORKING", "Export of every table started by an engineer.", "engineer@fleet.test", "2026-12-10T05:00:00.000Z")]},
+  {id: "dr-1", reference: "DR-0001", organizationId: ORG_A, organizationName: "Lakeside Veterinary Group", kind: "CORRECT", subject: "Pet owner, wrong phone on 2 records",
+    requestedBy: "Clinic admin", receivedAt: "2026-11-02T04:30:00.000Z", dueAt: "2026-11-30T18:29:59.000Z", status: "DONE", closedAt: "2026-11-04T06:00:00.000Z",
+    events: [dataRequestEvent("RECEIVED", null, "ops@fleet.test", "2026-11-02T05:00:00.000Z"), dataRequestEvent("DONE", "Corrected by the clinic admin while we watched.", "ops@fleet.test", "2026-11-04T06:00:00.000Z")]},
+];
+
 const summaryA = summaryOf(ORG_A, devices);
 const overview = {
   generatedAt: "2026-12-10T09:46:00.000Z",
@@ -351,5 +437,12 @@ export function makeFixtures({empty = false} = {}) {
     migrations: empty ? emptyMigrations : migrations,
     backups: empty ? {} : backups,
     approvals: empty ? [] : approvals,
+    featureFlags: empty ? [] : featureFlags,
+    fleetSwitches,
+    settings: empty ? settings.map(x => ({...x, value: x.defaultValue, reason: null, changedByEmail: null, changedAt: null, overrides: []})) : settings,
+    announcements: empty ? [] : announcements,
+    supportSessions: empty ? [] : supportSessions,
+    supportRecords,
+    dataRequests: empty ? [] : dataRequests,
   }));
 }
