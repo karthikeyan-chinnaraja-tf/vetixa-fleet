@@ -30,7 +30,7 @@ export const MODULES = [
     item("flags", "Feature flags", "flag", "#flags", wired),
   ]},
   {section: "Clinics", about: "What clinics see", short: "Clinics", icon: "chat", items: [
-    item("announcements", "Announcements", "bell", "#announcements"),
+    item("announcements", "Announcements", "bell", "#announcements", wired),
     item("messages", "Messages", "chat", "#messages", {count: 3, accent: "red", ...deferred}),
     item("support", "Support", "mail", "#support-inbox", deferred),
     item("adoption", "Adoption", "gauge", "#adoption", deferred),

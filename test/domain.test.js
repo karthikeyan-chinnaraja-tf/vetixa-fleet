@@ -15,6 +15,7 @@ import {approvalChips, filterApprovals, timeLeft, nextStep, approveLabel, replac
 import {roleAtLeast, canDo, ACTION_ROLE, NEEDS_FRESH_SIGN_IN} from "../src/shared/domain/fleetRoles.js";
 import {reasonProblem, actionProblem, needsFreshSignIn, MIN_REASON} from "../src/shared/domain/actions.js";
 import {resolveFlag, rolloutWords, flagKind, flagKeyProblem, descriptionProblem, settingFor, settingValueProblem, withUnit} from "../src/shared/domain/controls.js";
+import {audienceWords, statusChips, filterAnnouncements, announcementKpis, liveStatus, STAFF_ROLES, fromLocalInput, toLocalInput, formProblems as announcementProblems, EMPTY_ANNOUNCEMENT, toAnnouncementInput, publishProblem, canWithdraw, toForm} from "../src/features/announcements/domain/announcements.rules.js";
 import {liveFlagState, liveFlagChips, filterFlags, liveFlagKpis, flagChange, toFlagInput, overrideChoices} from "../src/features/flags/domain/flags.rules.js";
 import {orgStatus, operationStatus, approvalStatus, approvalAction, ringLabel} from "../src/shared/domain/tenancy.js";
 import {rolloutLabel, sizeLabel, shortHash, channelLabel, versionTag} from "../src/features/app-releases/domain/app-releases.rules.js";
@@ -116,7 +117,7 @@ test("non-payment: day 30 restricts, nothing is ever read-only, and lateness alo
 });
 
 const DEFERRED = ["dataimport", "health", "incidents", "messages", "support", "adoption", "cost"];
-const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "releases", "backups", "audit", "approvals", "refdata", "appreleases", "settings", "flags", "configuration"];
+const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "releases", "backups", "audit", "approvals", "refdata", "appreleases", "settings", "flags", "configuration", "announcements"];
 const menuIds = (mode, active) => menuFor(mode, active).flatMap(g => g.items.map(it => it.id));
 
 test("the seven deferred screens are not in the menu in either mode, and are still known pages", () => {
@@ -590,4 +591,43 @@ test("flags page: states, chips and headline numbers from the API's counts; an e
   assert.deepEqual(toFlagInput({key: " k_one ", description: " d ", kind: "OPS", defaultEnabled: "on", rolloutRing: ""}), {key: "k_one", description: "d", kind: "OPS", defaultEnabled: true, rolloutRing: null});
   const orgs = [{id: "o", status: "LIVE"}, {id: "p", status: "DELETED"}, {id: "q", status: "PROVISIONING"}];
   assert.deepEqual(overrideChoices(orgs, flags[2]).map(o => o.id), ["q"], "not deleted, and not one that already has an override");
+});
+
+test("announcements: who one reaches in words, and the status chips and numbers", () => {
+  const orgs = [{id: "o-a", name: "Lakeside"}, {id: "o-b", name: "North Gate"}];
+  const a = {organizationIds: [], ring: null, roles: []};
+  assert.equal(audienceWords(a, orgs).line, "Every organization · every ring · every staff role");
+  assert.equal(audienceWords({organizationIds: ["o-a", "o-b"], ring: 0, roles: ["VET", "PLATFORM_ADMIN"]}, orgs).line, "Lakeside, North Gate · ring 0 · Vet, Organization owner");
+  assert.equal(audienceWords({organizationIds: ["o-a", "o-x"], ring: 2, roles: ["NEW_ROLE"]}, orgs).line, "2 organizations · ring 2 · NEW_ROLE", "an unknown id is counted, never guessed");
+  assert.equal(audienceWords({organizationIds: ["o-a"], ring: null, roles: []}, null).who, "1 organization");
+  const list = ["DRAFT", "LIVE", "LIVE", "ENDED", "WITHDRAWN", "SCHEDULED"].map((status, i) => ({id: String(i), status}));
+  assert.deepEqual(statusChips(list).map(c => [c.id, c.n]), [["all", 6], ["LIVE", 2], ["SCHEDULED", 1], ["DRAFT", 1], ["ENDED", 1], ["WITHDRAWN", 1]]);
+  assert.deepEqual(filterAnnouncements(list, "LIVE").map(x => x.id), ["1", "2"]);
+  assert.deepEqual(announcementKpis(list).map(k => k.value), ["2", "1", "1", "2"]);
+  assert.equal(liveStatus("PAUSED").label, "PAUSED");
+  assert.equal(STAFF_ROLES.length, 10);
+  assert.ok(!STAFF_ROLES.some(r => r.value === "CLIENT"), "clients never see an announcement");
+});
+
+test("announcements: the form's times are the viewer's own, its limits are the API's, and publishing needs both times ahead", () => {
+  const iso = fromLocalInput("2098-02-01T09:30");
+  assert.equal(toLocalInput(iso), "2098-02-01T09:30", "a time goes out and comes back the same");
+  assert.equal(new Date(iso).getHours(), 9, "read in the viewer's own time zone");
+  assert.deepEqual([fromLocalInput(""), fromLocalInput("2098-02-01"), toLocalInput(null), toLocalInput("nonsense")], [null, null, "", ""]);
+  assert.deepEqual(announcementProblems(EMPTY_ANNOUNCEMENT), {title: "A title of 3 to 150 characters.", body: "A message of 3 to 2,000 characters."});
+  const ok = {...EMPTY_ANNOUNCEMENT, title: "Maintenance", body: "Back soon", startsAt: "2098-02-01T09:00", endsAt: "2098-02-01T08:00"};
+  assert.deepEqual(announcementProblems(ok), {endsAt: "The end must be after the start."});
+  assert.deepEqual(announcementProblems({...ok, endsAt: "2098-02-01T10:00"}), {});
+  assert.deepEqual(announcementProblems({...ok, startsAt: "", endsAt: ""}), {}, "a draft may have no times");
+  assert.deepEqual(toAnnouncementInput({...ok, title: " Maintenance ", ring: "1", organizationIds: ["o-a"], roles: ["VET"], endsAt: "2098-02-01T10:00"}), {
+    kind: "NOTICE", title: "Maintenance", body: "Back soon", organizationIds: ["o-a"], ring: 1, roles: ["VET"], startsAt: fromLocalInput("2098-02-01T09:00"), endsAt: fromLocalInput("2098-02-01T10:00"),
+  });
+  assert.deepEqual(toAnnouncementInput({...ok, startsAt: "", endsAt: ""}).startsAt, null);
+  const now = Date.parse("2026-12-17T00:00:00.000Z");
+  assert.equal(publishProblem({status: "DRAFT", startsAt: null, endsAt: null}, now), "Set a start and an end before publishing.");
+  assert.equal(publishProblem({status: "DRAFT", startsAt: "2026-01-01T00:00:00Z", endsAt: "2026-02-01T00:00:00Z"}, now), "Its end has passed. Change the end first.");
+  assert.equal(publishProblem({status: "DRAFT", startsAt: "2026-01-01T00:00:00Z", endsAt: "2027-02-01T00:00:00Z"}, now), null, "a start in the past is fine: it goes live at once");
+  assert.equal(publishProblem({status: "LIVE"}, now), "Only a draft can be published.");
+  assert.deepEqual(["DRAFT", "LIVE", "WITHDRAWN"].map(status => canWithdraw({status})), [true, true, false]);
+  assert.deepEqual(toForm({kind: "NOTICE", title: "t", body: "b", organizationIds: ["o"], ring: 0, roles: [], startsAt: null, endsAt: iso}).ring, "0");
 });

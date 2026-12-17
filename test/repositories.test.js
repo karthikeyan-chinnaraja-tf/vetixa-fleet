@@ -23,6 +23,7 @@ import {toEventFilter, EMPTY_EVENT_FILTER} from "../src/features/security-events
 import {EMPTY_DEVICE_FILTER} from "../src/shared/domain/deviceState.js";
 import {toApiFilter, EMPTY_FILTER} from "../src/features/audit/domain/audit.rules.js";
 import {flagsRepository} from "../src/features/flags/infrastructure/flags.repository.js";
+import {announcementsRepository} from "../src/features/announcements/infrastructure/announcements.repository.js";
 import {configurationRepository} from "../src/features/configuration/infrastructure/configuration.repository.js";
 import {deviceThresholds} from "../src/shared/domain/deviceState.js";
 
@@ -867,4 +868,42 @@ test("the device thresholds come from the settings, read by sync, an organizatio
     assert.deepEqual(deviceThresholds(settings, ORG_A), {silentAfterHours: 24, behindAfterMinutes: 60, silentOwn: true, behindOwn: false, overrides: 1});
     assert.deepEqual(deviceThresholds(settings, null).silentAfterHours, 48);
   }
+});
+
+test("announcements: newest first, with the audience as ids and the status the API worked out", async () => {
+  useFixtureApi();
+  const page = await announcementsRepository.load();
+  assert.equal(page.source, "api");
+  assert.deepEqual(page.announcements.map(a => [a.id, a.status]), [["an-5", "DRAFT"], ["an-4", "SCHEDULED"], ["an-3", "LIVE"], ["an-1", "WITHDRAWN"], ["an-2", "ENDED"]]);
+  assert.deepEqual(page.announcements[1], {
+    id: "an-4", kind: "WHATS_NEW", title: "Snooze a reminder from the visit screen", body: "Vets can now snooze a reminder for a day or a week without leaving the visit.",
+    organizationIds: [ORG_A], ring: 0, roles: ["VET", "RECEPTIONIST"], startsAt: "2098-01-01T03:30:00.000Z", endsAt: "2099-01-01T00:00:00.000Z", status: "SCHEDULED",
+    createdBy: "ops@fleet.test", publishedBy: "ops@fleet.test", publishedAt: "2026-12-09T05:00:00.000Z", createdAt: "2026-12-09T04:00:00.000Z",
+  });
+  assert.deepEqual([page.announcements[0].startsAt, page.announcements[0].publishedBy, page.announcements[0].ring], [null, "", null]);
+  useFixtureApi({empty: true});
+  assert.deepEqual((await announcementsRepository.load()).announcements, []);
+  useSampleMode();
+  assert.equal((await announcementsRepository.load()).source, "sample");
+});
+
+test("announcements: Ops writes a draft, changes it, publishes it and withdraws it; a Viewer may not", async () => {
+  const api = useFixtureApi({role: "OPS"});
+  const input = {kind: "NOTICE", title: "UI test notice", body: "Hello clinics", organizationIds: [], ring: null, roles: [], startsAt: null, endsAt: null};
+  const draft = await announcementsRepository.create(input);
+  assert.deepEqual([draft.status, draft.createdBy, draft.organizationIds, draft.roles], ["DRAFT", "engineer@fleet.test", [], []]);
+  assert.deepEqual(api.calls.at(-1).variables, {input});
+  assert.equal((await announcementsRepository.publish(draft.id).then(() => null, e => e)).message, "Only a draft with a start and an end still ahead can be published.");
+  const timed = await announcementsRepository.update(draft.id, {...input, ring: 1, roles: ["VET"], startsAt: "2026-01-01T00:00:00.000Z", endsAt: "2099-01-01T00:00:00.000Z"});
+  assert.deepEqual([timed.ring, timed.roles, timed.status], [1, ["VET"], "DRAFT"]);
+  const published = await announcementsRepository.publish(draft.id);
+  assert.deepEqual([published.status, published.publishedBy], ["LIVE", "engineer@fleet.test"]);
+  assert.equal((await announcementsRepository.update(draft.id, input).then(() => null, e => e)).message, "Only a draft can be changed. Withdraw it and write a new one.");
+  const gone = await announcementsRepository.withdraw(draft.id);
+  assert.equal(gone.status, "WITHDRAWN");
+  assert.equal((await announcementsRepository.withdraw(draft.id).then(() => null, e => e)).code, "CONFLICT");
+  const badEnd = await announcementsRepository.create({...input, startsAt: "2098-01-02T00:00:00.000Z", endsAt: "2098-01-01T00:00:00.000Z"}).then(() => null, e => e);
+  assert.equal(badEnd.code, "VALIDATION_FAILED");
+  useFixtureApi({role: "VIEWER"});
+  assert.equal((await announcementsRepository.create(input).then(() => null, e => e)).code, "FORBIDDEN");
 });

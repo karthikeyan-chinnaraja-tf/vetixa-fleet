@@ -20,7 +20,7 @@ import {FIXTURE_ORG} from "../test/fixtures/fleetFixtures.js";
 
 const SDL = readFileSync("test/fixtures/fleet.schema.gql", "utf8");
 const WIRED = ["overview", "organizations", "provisioning", "releases", "backups", "approvals", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings",
-  "flags", "configuration"];
+  "flags", "configuration", "announcements"];
 const ORG_ROUTES = orgRouteNames(FIXTURE_ORG.slug);
 // An organization that is still being set up: no clinics, no devices, nothing reported.
 const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync"];
@@ -127,6 +127,7 @@ const SHOWS = {
   "console-settings": "Local Fleet Engineer",
   "flags": "Voice to form draft during a visit",
   "configuration": "Clinics open six days a week; three days hid a dead reception PC",
+  "announcements": "Maintenance on Saturday night",
   [ORG_ROUTES[0]]: "org_lakeside",
   "org-northgate": "org_north_gate",
   "org-northgate-sync": "No device in this organization has reported yet.",
@@ -144,6 +145,7 @@ const SAMPLE_ONLY = {
   "security-events": ["Failed sign-ins by org", "Thresholds", "What Fleet can do to a user", "Lockouts 24h", "Dubai"],
   "flags": ["a.menon", "offline_first_sync", "Turn on next ring", "Stale"],
   "configuration": ["Consistency checks", "Trial length", "a.menon", "Point-in-time recovery window", "Data imports may run"],
+  "announcements": ["Banner · email", "WhatsApp to owners", "Invoice format changes from January", "Ask users to acknowledge"],
 };
 
 // Loads a page, makes one query fail, clicks the first "Load more" whose list that query feeds, and checks that
@@ -465,6 +467,46 @@ const CHANGES = [
     must(text(host).includes("This organization has its own value."), "does not say the organization has its own value");
     must(!text(host).includes("three days"), "still says three days");
   }],
+  ["announcements: a Viewer reads every announcement and changes none", {role: "VIEWER"}, "announcements", async host => {
+    must(text(host).includes("Writing, publishing and withdrawing announcements need the Ops or Engineer role."), "no role line");
+    must(!buttonsNamed(host, "Save as a draft").length, "a Viewer is offered a new announcement");
+    await press(host, "Open");
+    must(text(host).includes("Support answers from 10:00 to 16:00"), "the draft's message is not shown");
+    must(!buttonsNamed(host, "Publish").length && !buttonsNamed(host, "Withdraw…").length, "a Viewer is offered a change");
+  }],
+  ["announcements: a draft with no times cannot be published, and says why", {role: "OPS"}, "announcements", async host => {
+    await press(host, "Open");
+    must(buttonsNamed(host, "Publish")[0].disabled, "a draft with no times can be published");
+    must(text(host).includes("Set a start and an end before publishing."), "does not say why it cannot be published");
+  }],
+  ["announcements: Ops writes a draft for one organization and its vets, publishes it and withdraws it", {role: "OPS"}, "announcements", async (host, api) => {
+    must(buttonsNamed(host, "Save as a draft")[0].disabled, "an empty draft can be saved");
+    await fill(host, "#an-new-kind", "MAINTENANCE");
+    await fill(host, "#an-new-title", "UI test maintenance window");
+    await fill(host, "#an-new-body", "The app keeps working offline from 01:00 to 02:00.");
+    const tick = host.querySelector(`#an-new-orgs-${FIXTURE_ORG.id}`);
+    React.act(() => { tick.dispatchEvent(new window.MouseEvent("click", {bubbles: true})); });
+    const vet = host.querySelector("#an-new-roles-VET");
+    React.act(() => { vet.dispatchEvent(new window.MouseEvent("click", {bubbles: true})); });
+    await settle();
+    await fill(host, "#an-new-start", "2098-02-01T09:00");
+    await fill(host, "#an-new-end", "2098-02-01T08:00");
+    must(text(host).includes("The end must be after the start.") && buttonsNamed(host, "Save as a draft")[0].disabled, "an end before the start is not refused");
+    await fill(host, "#an-new-end", "2098-02-02T09:00");
+    await press(host, "Save as a draft");
+    const sent = mutationsSent(api).find(c => /createAnnouncement/.test(c.query));
+    must(sent && sent.variables.input.kind === "MAINTENANCE" && sent.variables.input.organizationIds[0] === FIXTURE_ORG.id && sent.variables.input.roles[0] === "VET" && sent.variables.input.ring === null, "did not send the draft and its audience");
+    must(text(host).includes("\"UI test maintenance window\" saved as a draft."), "does not say it was saved");
+    await press(host, "Open");
+    must(text(host).includes("Reaches Lakeside Veterinary Group, in every ring, for Vet."), "does not say who it reaches");
+    await press(host, "Publish");
+    must(text(host).includes("Published. Scheduled"), "does not say it is scheduled");
+    await press(host, "Withdraw…");
+    await press(host, "Withdraw it");
+    must(text(host).includes("Withdrawn. It is no longer shown."), "does not say it was withdrawn");
+    must(api.fixtures.announcements[0].stored === "WITHDRAWN", "it was not withdrawn");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
 ];
 
 async function main() {
@@ -501,6 +543,7 @@ async function main() {
     "sync": "The local API has no queues to read.", "jobs": "The admin API reports no scheduled jobs.", "security-events": "There are no organizations yet",
     "audit": "Nobody is on the team yet", "console-settings": "Nobody is on the team yet",
     "flags": "There are no flags yet.", "configuration": "None. Every organization uses the fleet value.",
+    "announcements": "Nobody has written an announcement yet.",
   };
   for (const name of WIRED) await run("empty " + name, <App initialRoute={name}/>, shows(EMPTY_SHOWS[name], SAMPLE_ONLY[name]));
   await run("empty app-releases versions", <App initialRoute="app-releases"/>, loaded("No device has reported a version yet."));
@@ -526,6 +569,7 @@ async function main() {
     ["app-releases", ["overview"], "5.2.1"], ["app-releases", ["appReleases"], "The fixture API was told to fail appReleases"],
     ["sync", ["settings"], "Reception PC"], [`org-${FIXTURE_ORG.slug}-sync`, ["settings"], "ROW_VERSION_STALE"], ["overview", ["settings"], "Lakeside Veterinary Group"],
     ["configuration", ["fleetSwitches"], "Clinics open six days a week"], ["configuration", ["settings"], "Outbound reminders"],
+    ["announcements", ["organizations"], "Maintenance on Saturday night"],
   ];
   for (const [name, failOnly, kept] of PARTIAL) {
     api.options.failOnly = failOnly;

@@ -1,19 +1,26 @@
-// announcements.repository.js — mock adapter. Real rows live in platform.announcements.
-const ANNOUNCEMENTS = [
-  {id: "an-031", title: "Scheduled maintenance · Sat 13 Dec, 01:00 to 02:00", kind: "maintenance", audience: "All orgs", show: "10 Dec to 13 Dec", channels: "Banner · email", state: "live", seen: 61},
-  {id: "an-030", title: "What's new in 5.2.1", kind: "whatsnew", audience: "Orgs on 5.2.1", show: "07 Dec to 21 Dec", channels: "On launch", state: "live", seen: 78},
-  {id: "an-032", title: "Invoice format changes from January", kind: "billing", audience: "Owners and admins", show: "20 Dec to 05 Jan", channels: "Banner · email", state: "scheduled", seen: 0},
-  {id: "an-033", title: "Support hours over Pongal", kind: "notice", audience: "All orgs", show: "not set", channels: "Banner", state: "draft", seen: 0},
-  {id: "an-029", title: "Sync delays on 02 Dec are resolved", kind: "notice", audience: "6 affected orgs", show: "02 Dec to 04 Dec", channels: "Banner", state: "ended", seen: 92},
-];
+// announcements.repository.js — notices shown in the clinic app: the list, and writing, publishing and withdrawing one.
+// The admin API in api mode; announcements.sample.js in sample mode.
+import {adminApi, isSampleMode} from "../../../shared/infrastructure/adminApi.js";
+import {loadOrganizationChoices} from "../../../shared/infrastructure/organizationsDirectory.js";
+import {sampleAnnouncements} from "./announcements.sample.js";
 
-const AN_KPIS = [
-  {label: "Live now", value: "2", sub: "1 maintenance · 1 what's new", tone: "ok"},
-  {label: "Scheduled", value: "1", sub: "starts 20 Dec", tone: "info"},
-  {label: "Drafts", value: "1", sub: "no dates set", tone: "idle"},
-  {label: "Seen", value: "61", unit: "%", sub: "of users · maintenance notice", tone: "warn"},
-];
+const FIELDS = "id kind title body organizationIds ring roles startsAt endsAt status createdByEmail publishedByEmail publishedAt createdAt";
+export const ANNOUNCEMENTS_QUERY = `query FleetAnnouncements { announcements { ${FIELDS} } }`;
+export const CREATE_ANNOUNCEMENT = `mutation FleetCreateAnnouncement($input: FleetAnnouncementInput!) { createAnnouncement(input: $input) { ${FIELDS} } }`;
+export const UPDATE_ANNOUNCEMENT = `mutation FleetUpdateAnnouncement($id: ID!, $input: FleetAnnouncementInput!) { updateAnnouncement(id: $id, input: $input) { ${FIELDS} } }`;
+export const PUBLISH_ANNOUNCEMENT = `mutation FleetPublishAnnouncement($id: ID!) { publishAnnouncement(id: $id) { ${FIELDS} } }`;
+export const WITHDRAW_ANNOUNCEMENT = `mutation FleetWithdrawAnnouncement($id: ID!) { withdrawAnnouncement(id: $id) { ${FIELDS} } }`;
+
+export const mapAnnouncement = a => ({
+  id: a.id, kind: a.kind, title: a.title, body: a.body, organizationIds: [...a.organizationIds], ring: typeof a.ring === "number" ? a.ring : null, roles: [...a.roles],
+  startsAt: a.startsAt || null, endsAt: a.endsAt || null, status: a.status, createdBy: a.createdByEmail, publishedBy: a.publishedByEmail || "", publishedAt: a.publishedAt || null, createdAt: a.createdAt,
+});
 
 export const announcementsRepository = {
-  load: () => ({ANNOUNCEMENTS, AN_KPIS}),
+  load: async () => (isSampleMode() ? sampleAnnouncements() : {source: "api", announcements: (await adminApi.query(ANNOUNCEMENTS_QUERY)).announcements.map(mapAnnouncement)}),
+  organizations: () => loadOrganizationChoices(),
+  create: async input => mapAnnouncement((await adminApi.query(CREATE_ANNOUNCEMENT, {input})).createAnnouncement),
+  update: async (id, input) => mapAnnouncement((await adminApi.query(UPDATE_ANNOUNCEMENT, {id, input})).updateAnnouncement),
+  publish: async id => mapAnnouncement((await adminApi.query(PUBLISH_ANNOUNCEMENT, {id})).publishAnnouncement),
+  withdraw: async id => mapAnnouncement((await adminApi.query(WITHDRAW_ANNOUNCEMENT, {id})).withdrawAnnouncement),
 };
