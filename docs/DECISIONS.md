@@ -1,4 +1,4 @@
-# Fleet — decisions as of 17 Dec 2026
+# Fleet — decisions as of 17 Dec 2026 (phase 4)
 
 Replaces the 8 Dec decisions doc where the two differ.
 
@@ -151,6 +151,48 @@ Approvals
 - **The person who asked never decides.** Their own request says it is waiting for another Engineer. A request nobody decides within 24 hours expires.
 - **A deletion can be asked for from Approvals or from the organization's row on Organizations.** A restore is asked for on Backups, because it needs a backup.
 
+## Phase 4: controls on the admin API (17 Dec 2026)
+
+Feature flags, Configuration, Announcements and Data requests read the Fleet admin API, support sessions on Audit and access are real, and an organization's Configuration and Flags tabs are real. That makes eighteen wired screens, and every query and mutation in the contract is used again. The screens were built against fixtures shaped like the contract and then run in a browser against the local admin API: a flag created and archived, the maintenance banner shown and taken down, an announcement drafted, published and withdrawn, a data request logged and closed, and a support session opened, used for one client lookup and closed, with the three roles and an old sign-in checked. Nothing has run against a deployed stage. The points below are assumptions until the team confirms them.
+
+Who may do what
+
+- **Roles mirror the API's handler map.** Viewer reads everything. Ops and Engineer write announcements, log and move data requests, and open support sessions. Only an Engineer creates, changes, overrides and archives flags, flips a fleet-wide switch, and changes a setting or an organization's own value.
+- **Fresh sign-in.** Flipping a fleet-wide switch and opening a support session need a sign-in from the last 15 minutes. Closing a session and looking up a record do not, but only the person who opened the session may, and a lookup only while it is active.
+
+Feature flags
+
+- **What Fleet explains, the API decides.** A flag is on for an organization when an override says so, else when its ring is at or before the flag's rollout ring, else it follows the default. The list shows the API's own count of organizations with it on; an organization's Flags tab shows each flag there with the reason.
+- **Archived flags on request.** The contract has no archived field, so "Show archived" reads the full list and the active keys and marks the difference. Archived flags are no longer sent to the clinic app; Fleet offers no change to one.
+- **Archiving takes no reason** (the API asks for none) and says its overrides are removed. An edit sends only what changed; "Rings do not decide it" sends -1.
+- **Overrides** are offered for organizations that are not deleted, need a reason, and can be set from the flag or from the organization's Flags tab.
+
+Configuration
+
+- **Only the settings some code reads.** In api mode the page shows the four switches and the three settings the API has: `support.maxSessionMinutes`, `sync.silentAfterHours` and `sync.behindAfterMinutes`. Their defaults and limits ship with the code. The design's other settings, consistency checks and change history are sample mode only.
+- **Switch words.** A pause switch that is off reads "Paused" and is marked red; the banner reads "Showing" when on. The banner needs a message of 5 to 300 characters to go up, and its message can be changed while it is up.
+- **Removing an organization's own value needs a reason**, as the API requires.
+- **Device thresholds are settings.** Silent and behind are worded from `sync.silentAfterHours` and `sync.behindAfterMinutes` on Sync and queues, an organization's Devices and sync tab and Fleet overview: the organization's own value where it has one, else the fleet value. This replaces the phase 2 line about fixed thresholds of three days and one hour.
+
+Announcements
+
+- **Times are the viewer's own.** Start and end are picked in the viewer's time zone and sent as UTC. A draft may have none; publishing needs both, with the end ahead, and the button says why when it is off.
+- **Audience.** Organizations, a ring and staff roles; empty means all. `PLATFORM_ADMIN` reads "Organization owner", following the baseline decision that the owner holds that role. The form says a role also reaches the roles above it, and that clients never see an announcement.
+- **Withdraw** is offered for anything not already withdrawn, drafts and ended ones included, as the API allows. It cannot be undone.
+
+Data requests
+
+- **The page filters by status itself** (at most 200, newest first) so its chips can count. Overdue is the API's mark.
+- **Whole days.** Received is the start of its day and due is the end of its day, in the viewer's time zone. Fleet sets no default due period: no deadline policy is decided.
+- **No contact details.** The form refuses an email address or a phone number (10 or more digits) in "What it is about" and "Who asked". Names cannot be spotted, so the form asks for them not to be typed.
+- **Any open status may follow any other**, as the API allows. Done and Refused close a request for good, and the form says so before sending.
+
+Support sessions
+
+- **Lengths offered** are 15, 30, 60, 90, 120, 180 and 240 minutes up to `support.maxSessionMinutes`, and that value itself. Only an organization with a built schema that is not deleted can be chosen.
+- **A lookup** takes a record id in the API's form, checked on the form first, and shows the fields as the API returns them (dates are the database's own text). Changes name the fields touched, never values.
+- **An organization's Audit tab** lists its sessions, read only. Sessions are opened, used and closed on Audit and access.
+
 ## Tenancy and database
 
 - One schema per organization, in one database, on one production instance (`pg-prod-02`, ap-south-1).
@@ -195,8 +237,8 @@ Approvals
 - Each setting is either fleet-wide or may be overridden for one org. Overrides are made on the org's Configuration tab.
 - An org's settings have four sources: the org's own details set in Fleet, a fleet value (default or overridden), the plan, and the clinic owner in the clinic app. Fleet shows owner settings and does not write them.
 - Modules are not settings. They follow the subscription.
-- Fleet-wide switches can pause provisioning, migrations, outbound messages and imports for every org. Each flip needs MFA and a reason.
-- Every number on the Configuration page is a sample default. None is a decided policy.
+- Fleet-wide switches can pause provisioning, migrations, outbound messages and imports for every org. Each flip needs MFA and a reason. (Phase 4, as built: four switches, provisioning, migrations, outbound reminders and the maintenance banner, each needing the Engineer role, a sign-in from the last 15 minutes and a reason. There is no imports switch.)
+- Every number on the Configuration page is a sample default. None is a decided policy. (Phase 4: the three settings the API has are real values with built-in defaults; they are working values, not agreed policy.)
 - Fleet has three themes: cream, light and dark. The choice is per person.
 - Dark is a deep bluish black ("midnight"). Warm charcoal, slate, forest green, dim grey and deep green were tried and dropped.
 - Fleet's cream theme is slightly darker than the Clinics app palette so small text passes 4.5:1 contrast: muted text #8a7e72 became #625a51, terracotta fills #b8694a became #ad6346, and terracotta text uses a new darker ink #854c36. The Clinics app has the same contrast shortfall and has not been changed.
