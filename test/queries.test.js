@@ -28,6 +28,7 @@ import {FLEET_SETTINGS_QUERY, SET_SETTING, SET_SETTING_OVERRIDE} from "../src/sh
 import {SUPPORT_SESSIONS_QUERY} from "../src/shared/infrastructure/supportSessions.js";
 import {CREATE_FLAG, UPDATE_FLAG, ARCHIVE_FLAG} from "../src/features/flags/infrastructure/flags.repository.js";
 import {ANNOUNCEMENTS_QUERY, CREATE_ANNOUNCEMENT, UPDATE_ANNOUNCEMENT, PUBLISH_ANNOUNCEMENT, WITHDRAW_ANNOUNCEMENT} from "../src/features/announcements/infrastructure/announcements.repository.js";
+import {DATA_REQUESTS_QUERY, CREATE_DATA_REQUEST, UPDATE_DATA_REQUEST} from "../src/features/data-requests/infrastructure/data-requests.repository.js";
 import {SWITCHES_QUERY, SET_SWITCH} from "../src/features/configuration/infrastructure/configuration.repository.js";
 
 const schema = parseSchema(readFileSync(new URL("./fixtures/fleet.schema.gql", import.meta.url), "utf8"));
@@ -43,6 +44,7 @@ const DOCUMENTS = {
   FLAGS_QUERY, ACTIVE_FLAG_KEYS_QUERY, SET_FLAG_OVERRIDE, CREATE_FLAG, UPDATE_FLAG, ARCHIVE_FLAG,
   FLEET_SETTINGS_QUERY, SET_SETTING, SET_SETTING_OVERRIDE, SUPPORT_SESSIONS_QUERY, SWITCHES_QUERY, SET_SWITCH,
   ANNOUNCEMENTS_QUERY, CREATE_ANNOUNCEMENT, UPDATE_ANNOUNCEMENT, PUBLISH_ANNOUNCEMENT, WITHDRAW_ANNOUNCEMENT,
+  DATA_REQUESTS_QUERY, CREATE_DATA_REQUEST, UPDATE_DATA_REQUEST,
 };
 
 for (const [name, document] of Object.entries(DOCUMENTS)) {
@@ -56,12 +58,12 @@ test("the app only uses fields the SDL has, and every root field it calls is lis
   for (const document of Object.values(DOCUMENTS)) for (const s of parseOperation(document).selections) roots.add(s.name);
   for (const name of roots) assert.ok([...sdlRoots("Query"), ...sdlRoots("Mutation")].includes(name), name);
   assert.deepEqual([...roots].sort(), [
-    "activity", "announcements", "appReleases", "approvals", "archiveFeatureFlag", "auditEvents", "backupOverview", "backups", "createAnnouncement", "createFeatureFlag", "dataAccessEvents", "decideApproval", "devices", "featureFlags", "fleetSwitches",
+    "activity", "announcements", "appReleases", "approvals", "archiveFeatureFlag", "auditEvents", "backupOverview", "backups", "createAnnouncement", "createDataRequest", "createFeatureFlag", "dataAccessEvents", "dataRequests", "decideApproval", "devices", "featureFlags", "fleetSwitches",
     "inviteOrganizationOwner", "jobRuns", "jobs", "markOrganizationLive", "me", "migrations", "operations",
     "organization", "organizations", "overview", "provisionOrganization", "provisioning", "publishAnnouncement", "queues",
     "referenceData", "requestApproval", "resumeOrganization", "retryProvisioning", "runMigrations", "savePreferences", "securityEvents", "securitySummary",
     "setFlagOverride", "setFleetSwitch", "setOrganizationRing", "setSetting", "setSettingOverride", "settings", "supportSessions", "suspendOrganization",
-    "syncFailures", "syncSummary", "team", "updateAnnouncement", "updateFeatureFlag", "withdrawAnnouncement",
+    "syncFailures", "syncSummary", "team", "updateAnnouncement", "updateDataRequest", "updateFeatureFlag", "withdrawAnnouncement",
   ]);
 });
 

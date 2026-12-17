@@ -24,6 +24,7 @@ import {EMPTY_DEVICE_FILTER} from "../src/shared/domain/deviceState.js";
 import {toApiFilter, EMPTY_FILTER} from "../src/features/audit/domain/audit.rules.js";
 import {flagsRepository} from "../src/features/flags/infrastructure/flags.repository.js";
 import {announcementsRepository} from "../src/features/announcements/infrastructure/announcements.repository.js";
+import {dataRequestsRepository} from "../src/features/data-requests/infrastructure/data-requests.repository.js";
 import {configurationRepository} from "../src/features/configuration/infrastructure/configuration.repository.js";
 import {deviceThresholds} from "../src/shared/domain/deviceState.js";
 
@@ -906,4 +907,42 @@ test("announcements: Ops writes a draft, changes it, publishes it and withdraws 
   assert.equal(badEnd.code, "VALIDATION_FAILED");
   useFixtureApi({role: "VIEWER"});
   assert.equal((await announcementsRepository.create(input).then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+test("data requests: newest first, each with its reference, due date, overdue as the API decides, and its steps", async () => {
+  const api = useFixtureApi();
+  const page = await dataRequestsRepository.load();
+  assert.equal(page.source, "api");
+  assert.deepEqual(page.requests.map(r => [r.reference, r.status, r.overdue]), [["DR-0002", "WORKING", false], ["DR-0003", "VERIFYING", true], ["DR-0001", "DONE", false]]);
+  assert.deepEqual(page.requests[1], {
+    id: "dr-3", reference: "DR-0003", organizationId: ORG_A, organization: "Lakeside Veterinary Group", kind: "EXPORT", subject: "Pet owner, client 0c7e…",
+    requestedBy: "Clinic admin, for the owner", receivedAt: "2026-11-20T04:30:00.000Z", dueAt: "2026-12-01T18:29:59.000Z", status: "VERIFYING", closedAt: null, overdue: true,
+    events: [
+      {status: "RECEIVED", note: "Asked by phone; the clinic admin is checking the owner's ID.", staff: "ops@fleet.test", at: "2026-11-20T05:00:00.000Z"},
+      {status: "VERIFYING", note: "", staff: "ops@fleet.test", at: "2026-11-21T05:00:00.000Z"},
+    ],
+  });
+  assert.deepEqual(api.calls.at(-1).variables, {}, "every request is read; the page filters by status itself");
+  useFixtureApi({empty: true});
+  assert.deepEqual((await dataRequestsRepository.load()).requests, []);
+  useSampleMode();
+  assert.equal((await dataRequestsRepository.load()).source, "sample");
+});
+
+test("data requests: Ops logs one and moves it on; closing is final; a Viewer may not", async () => {
+  const api = useFixtureApi({role: "OPS"});
+  const input = {organizationId: ORG_A, kind: "DELETE", subject: "Pet owner, client 4f2a…", requestedBy: "Clinic admin", receivedAt: "2026-12-10T00:00:00.000Z", dueAt: "2099-01-01T00:00:00.000Z"};
+  const logged = await dataRequestsRepository.create(input);
+  assert.deepEqual([logged.reference, logged.status, logged.overdue, logged.events.length], ["DR-0004", "RECEIVED", false, 1]);
+  assert.deepEqual(api.calls.at(-1).variables, {input});
+  const working = await dataRequestsRepository.move(logged.id, "WORKING", "  ");
+  assert.deepEqual([working.status, working.closedAt, working.events.at(-1).note], ["WORKING", null, ""]);
+  assert.equal("note" in api.calls.at(-1).variables, false, "an empty note is not sent");
+  const done = await dataRequestsRepository.move(logged.id, "DONE", " Deleted and checked ");
+  assert.deepEqual([done.status, !!done.closedAt, done.events.at(-1).note], ["DONE", true, "Deleted and checked"]);
+  assert.equal((await dataRequestsRepository.move(logged.id, "WORKING", null).then(() => null, e => e)).message, "That request is closed.");
+  const early = await dataRequestsRepository.create({...input, dueAt: "2026-12-01T00:00:00.000Z"}).then(() => null, e => e);
+  assert.equal(early.code, "VALIDATION_FAILED");
+  useFixtureApi({role: "VIEWER"});
+  assert.equal((await dataRequestsRepository.create(input).then(() => null, e => e)).code, "FORBIDDEN");
 });

@@ -20,7 +20,7 @@ import {FIXTURE_ORG} from "../test/fixtures/fleetFixtures.js";
 
 const SDL = readFileSync("test/fixtures/fleet.schema.gql", "utf8");
 const WIRED = ["overview", "organizations", "provisioning", "releases", "backups", "approvals", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings",
-  "flags", "configuration", "announcements"];
+  "flags", "configuration", "announcements", "data-requests"];
 const ORG_ROUTES = orgRouteNames(FIXTURE_ORG.slug);
 // An organization that is still being set up: no clinics, no devices, nothing reported.
 const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync"];
@@ -128,6 +128,7 @@ const SHOWS = {
   "flags": "Voice to form draft during a visit",
   "configuration": "Clinics open six days a week; three days hid a dead reception PC",
   "announcements": "Maintenance on Saturday night",
+  "data-requests": "DR-0003",
   [ORG_ROUTES[0]]: "org_lakeside",
   "org-northgate": "org_north_gate",
   "org-northgate-sync": "No device in this organization has reported yet.",
@@ -146,6 +147,7 @@ const SAMPLE_ONLY = {
   "flags": ["a.menon", "offline_first_sync", "Turn on next ring", "Stale"],
   "configuration": ["Consistency checks", "Trial length", "a.menon", "Point-in-time recovery window", "Data imports may run"],
   "announcements": ["Banner · email", "WhatsApp to owners", "Invoice format changes from January", "Ask users to acknowledge"],
+  "data-requests": ["DR-0031", "Retention · Maple Vet Group", "Run the next step", "Audio for AI drafts"],
 };
 
 // Loads a page, makes one query fail, clicks the first "Load more" whose list that query feeds, and checks that
@@ -507,6 +509,43 @@ const CHANGES = [
     must(api.fixtures.announcements[0].stored === "WITHDRAWN", "it was not withdrawn");
     must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
   }],
+  ["data requests: a Viewer reads every request and its steps and changes none", {role: "VIEWER"}, "data-requests", async host => {
+    must(text(host).includes("Logging a request and moving it on need the Ops or Engineer role."), "no role line");
+    must(text(host).includes("overdue"), "an overdue request is not marked");
+    await press(host, "Open");
+    must(text(host).includes("Export of every table started by an engineer.") || text(host).includes("the clinic admin is checking the owner's ID"), "the steps are not shown");
+    must(!buttonsNamed(host, "Save the step").length && !buttonsNamed(host, "Log the request").length, "a Viewer is offered a change");
+  }],
+  ["data requests: Ops logs a request, is stopped from typing contact details, moves it on and closes it", {role: "OPS"}, "data-requests", async (host, api) => {
+    must(text(host).includes("Never type names or contact details here"), "the form does not say to leave out names and contact details");
+    await fill(host, "#dr-new-org", FIXTURE_ORG.id);
+    await fill(host, "#dr-new-kind", "DELETE");
+    await fill(host, "#dr-new-subject", "UI test, owner on 98450 12345");
+    must(text(host).includes("That looks like a phone number.") && buttonsNamed(host, "Log the request")[0].disabled, "a phone number in the subject is not refused");
+    await fill(host, "#dr-new-subject", "UI test, pet owner client 0c7e…");
+    await fill(host, "#dr-new-by", "Clinic admin, for the owner");
+    await fill(host, "#dr-new-received", "2026-12-10");
+    await fill(host, "#dr-new-due", "2026-12-09");
+    must(text(host).includes("The due day cannot be before the day it was received.") && buttonsNamed(host, "Log the request")[0].disabled, "a due day before the received day is not refused");
+    await fill(host, "#dr-new-due", "2099-01-09");
+    await fill(host, "#dr-new-note", "Asked by phone; the clinic checks the owner's ID");
+    await press(host, "Log the request");
+    const sent = mutationsSent(api).find(c => /createDataRequest/.test(c.query));
+    must(sent && sent.variables.input.kind === "DELETE" && sent.variables.input.subject === "UI test, pet owner client 0c7e…" && /T/.test(sent.variables.input.dueAt), "did not send the request");
+    must(text(host).includes("DR-0004 logged as received."), "does not say it was logged");
+    await press(host, "Open");
+    const id = api.fixtures.dataRequests[0].id;
+    await fill(host, `#dr-${id}-status`, "WORKING");
+    await press(host, "Save the step");
+    must(text(host).includes("DR-0004 is now in progress."), "does not say it moved on");
+    await fill(host, `#dr-${id}-status`, "DONE");
+    must(text(host).includes("Done closes the request. A closed request does not reopen."), "does not warn that closing is final");
+    await fill(host, `#dr-${id}-note`, "Deleted by an engineer and checked");
+    await press(host, "Save the step");
+    must(text(host).includes("DR-0004 is now done. It is closed, so it has left the open list."), "does not say it is closed");
+    must(!buttonsNamed(host, "Save the step").length, "a closed request can still be moved");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
 ];
 
 async function main() {
@@ -543,7 +582,7 @@ async function main() {
     "sync": "The local API has no queues to read.", "jobs": "The admin API reports no scheduled jobs.", "security-events": "There are no organizations yet",
     "audit": "Nobody is on the team yet", "console-settings": "Nobody is on the team yet",
     "flags": "There are no flags yet.", "configuration": "None. Every organization uses the fleet value.",
-    "announcements": "Nobody has written an announcement yet.",
+    "announcements": "Nobody has written an announcement yet.", "data-requests": "Nobody has logged a data request yet.",
   };
   for (const name of WIRED) await run("empty " + name, <App initialRoute={name}/>, shows(EMPTY_SHOWS[name], SAMPLE_ONLY[name]));
   await run("empty app-releases versions", <App initialRoute="app-releases"/>, loaded("No device has reported a version yet."));
@@ -569,7 +608,7 @@ async function main() {
     ["app-releases", ["overview"], "5.2.1"], ["app-releases", ["appReleases"], "The fixture API was told to fail appReleases"],
     ["sync", ["settings"], "Reception PC"], [`org-${FIXTURE_ORG.slug}-sync`, ["settings"], "ROW_VERSION_STALE"], ["overview", ["settings"], "Lakeside Veterinary Group"],
     ["configuration", ["fleetSwitches"], "Clinics open six days a week"], ["configuration", ["settings"], "Outbound reminders"],
-    ["announcements", ["organizations"], "Maintenance on Saturday night"],
+    ["announcements", ["organizations"], "Maintenance on Saturday night"], ["data-requests", ["organizations"], "DR-0003"],
   ];
   for (const [name, failOnly, kept] of PARTIAL) {
     api.options.failOnly = failOnly;

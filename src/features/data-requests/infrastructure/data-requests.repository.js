@@ -1,38 +1,29 @@
-// data-requests.repository.js — mock adapter. Real rows live in platform.data_requests; the work runs in the org's schema.
-import {withOrg} from "../../../shared/infrastructure/orgLookup.js";
+// data-requests.repository.js — requests to export, correct or delete personal data, or to offboard an organization:
+// the record of each and its steps. An engineer does the work. The admin API in api mode; data-requests.sample.js in sample mode.
+import {adminApi, isSampleMode} from "../../../shared/infrastructure/adminApi.js";
+import {loadOrganizationChoices} from "../../../shared/infrastructure/organizationsDirectory.js";
+import {sampleDataRequests} from "./data-requests.sample.js";
 
-const REQUESTS = [
-  {id: "DR-0031", kind: "delete", code: "MV", subject: "Pet owner · client 4f2a…", from: "Clinic admin, for the owner", received: "2 days ago", due: "in 5 days", state: "working"},
-  {id: "DR-0032", kind: "export", code: "NW", subject: "Pet owner · client 91bc…", from: "Clinic admin, for the owner", received: "yesterday", due: "in 13 days", state: "verifying"},
-  {id: "DR-0030", kind: "offboard", code: "PV", subject: "Whole organization", from: "Owner, by email", received: "6 days ago", due: "in 24 days", state: "waiting"},
-  {id: "DR-0029", kind: "correct", code: "SA", subject: "Pet owner · wrong phone on 2 records", from: "Clinic admin", received: "8 days ago", due: "—", state: "done"},
-  {id: "DR-0027", kind: "export", code: "LV", subject: "Pet owner · client 0c7e…", from: "Clinic admin, for the owner", received: "3 weeks ago", due: "—", state: "done"},
-].map(withOrg);
+const FIELDS = "id reference organizationId organizationName kind subject requestedBy receivedAt dueAt status closedAt overdue events { status note staffEmail createdAt }";
+export const DATA_REQUESTS_QUERY = `query FleetDataRequests($status: FleetDataRequestStatus) { dataRequests(status: $status) { ${FIELDS} } }`;
+export const CREATE_DATA_REQUEST = `mutation FleetCreateDataRequest($input: FleetDataRequestInput!) { createDataRequest(input: $input) { ${FIELDS} } }`;
+export const UPDATE_DATA_REQUEST = `mutation FleetUpdateDataRequest($id: ID!, $status: FleetDataRequestStatus!, $note: String) { updateDataRequest(id: $id, status: $status, note: $note) { ${FIELDS} } }`;
 
-const DETAIL = {
-  id: "DR-0031",
-  steps: [
-    {label: "Identity confirmed by the clinic", meta: "Vikram at Maple Central checked the owner's ID · 2 days ago", state: "done"},
-    {label: "Scope found", meta: "1 client · 2 patients · 14 visits · 9 messages · 3 files", state: "done"},
-    {label: "Retention checked", meta: "14 visits and 6 prescriptions must be kept. They will be detached from the owner's contact details.", state: "done"},
-    {label: "Contact details and messages deleted", meta: "Soft-deleted now · purged after the 30-day hold", state: "now"},
-    {label: "Devices told to drop their copies", meta: "On their next sync", state: "todo"},
-    {label: "Confirmation sent to the clinic", meta: "The clinic tells the owner", state: "todo"},
-  ],
-};
-
-const RETENTION = [
-  ["Clinical records", "keep 5 years"], ["Prescriptions", "keep 5 years"], ["Invoices", "keep 8 years"],
-  ["Messages", "keep 1 year"], ["Audio for AI drafts", "keep 30 days"],
-];
-
-const DR_KPIS = [
-  {label: "Open requests", value: "3", sub: "1 delete · 1 export · 1 offboarding", tone: "warn"},
-  {label: "Due within 7 days", value: "1", sub: "DR-0031", tone: "warn"},
-  {label: "Completed 30d", value: "5", sub: "median 4 days", tone: "ok"},
-  {label: "Refused 30d", value: "0", sub: "identity not confirmed", tone: "idle"},
-];
+export const mapDataRequest = r => ({
+  id: r.id, reference: r.reference, organizationId: r.organizationId, organization: r.organizationName, kind: r.kind, subject: r.subject, requestedBy: r.requestedBy,
+  receivedAt: r.receivedAt, dueAt: r.dueAt, status: r.status, closedAt: r.closedAt || null, overdue: r.overdue === true,
+  events: r.events.map(e => ({status: e.status, note: e.note || "", staff: e.staffEmail, at: e.createdAt})),
+});
 
 export const dataRequestsRepository = {
-  load: () => ({REQUESTS, DETAIL, RETENTION, DR_KPIS}),
+  // Every request, newest first, at most 200. The page filters by status itself so its chips can count.
+  load: async () => (isSampleMode() ? sampleDataRequests() : {source: "api", requests: (await adminApi.query(DATA_REQUESTS_QUERY, {})).dataRequests.map(mapDataRequest)}),
+  organizations: () => loadOrganizationChoices(),
+  create: async input => mapDataRequest((await adminApi.query(CREATE_DATA_REQUEST, {input})).createDataRequest),
+  // An empty note is not sent.
+  move: async (id, status, note) => {
+    const variables = {id, status};
+    if (note && note.trim()) variables.note = note.trim();
+    return mapDataRequest((await adminApi.query(UPDATE_DATA_REQUEST, variables)).updateDataRequest);
+  },
 };

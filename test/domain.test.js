@@ -16,6 +16,7 @@ import {roleAtLeast, canDo, ACTION_ROLE, NEEDS_FRESH_SIGN_IN} from "../src/share
 import {reasonProblem, actionProblem, needsFreshSignIn, MIN_REASON} from "../src/shared/domain/actions.js";
 import {resolveFlag, rolloutWords, flagKind, flagKeyProblem, descriptionProblem, settingFor, settingValueProblem, withUnit} from "../src/shared/domain/controls.js";
 import {audienceWords, statusChips, filterAnnouncements, announcementKpis, liveStatus, STAFF_ROLES, fromLocalInput, toLocalInput, formProblems as announcementProblems, EMPTY_ANNOUNCEMENT, toAnnouncementInput, publishProblem, canWithdraw, toForm} from "../src/features/announcements/domain/announcements.rules.js";
+import {requestChips, filterRequests, requestKpis, dueWords, nextStatuses, isClosed, contactProblem, emptyRequest, requestProblems, toDataRequestInput, today} from "../src/features/data-requests/domain/data-requests.rules.js";
 import {liveFlagState, liveFlagChips, filterFlags, liveFlagKpis, flagChange, toFlagInput, overrideChoices} from "../src/features/flags/domain/flags.rules.js";
 import {orgStatus, operationStatus, approvalStatus, approvalAction, ringLabel} from "../src/shared/domain/tenancy.js";
 import {rolloutLabel, sizeLabel, shortHash, channelLabel, versionTag} from "../src/features/app-releases/domain/app-releases.rules.js";
@@ -117,7 +118,7 @@ test("non-payment: day 30 restricts, nothing is ever read-only, and lateness alo
 });
 
 const DEFERRED = ["dataimport", "health", "incidents", "messages", "support", "adoption", "cost"];
-const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "releases", "backups", "audit", "approvals", "refdata", "appreleases", "settings", "flags", "configuration", "announcements"];
+const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "releases", "backups", "audit", "approvals", "refdata", "appreleases", "settings", "flags", "configuration", "announcements", "datarequests"];
 const menuIds = (mode, active) => menuFor(mode, active).flatMap(g => g.items.map(it => it.id));
 
 test("the seven deferred screens are not in the menu in either mode, and are still known pages", () => {
@@ -630,4 +631,42 @@ test("announcements: the form's times are the viewer's own, its limits are the A
   assert.equal(publishProblem({status: "LIVE"}, now), "Only a draft can be published.");
   assert.deepEqual(["DRAFT", "LIVE", "WITHDRAWN"].map(status => canWithdraw({status})), [true, true, false]);
   assert.deepEqual(toForm({kind: "NOTICE", title: "t", body: "b", organizationIds: ["o"], ring: 0, roles: [], startsAt: null, endsAt: iso}).ring, "0");
+});
+
+test("data requests: chips, numbers, due words, where a request can go next, and closing", () => {
+  const r = (id, status, overdue, more = {}) => ({id, status, overdue, closedAt: ["DONE", "REFUSED"].includes(status) ? "2026-12-01T00:00:00Z" : null, dueAt: "2026-12-20T18:29:59Z", ...more});
+  const list = [r("a", "RECEIVED", false), r("b", "VERIFYING", true), r("c", "WORKING", false), r("d", "DONE", false), r("e", "REFUSED", false)];
+  assert.deepEqual(requestChips(list).map(c => [c.id, c.n]), [["open", 3], ["overdue", 1], ["DONE", 1], ["REFUSED", 1], ["all", 5]]);
+  assert.deepEqual(filterRequests(list, "open").map(x => x.id), ["a", "b", "c"]);
+  assert.deepEqual(filterRequests(list, "overdue").map(x => x.id), ["b"]);
+  assert.deepEqual(requestKpis(list).map(k => [k.value, k.tone]), [["3", "info"], ["1", "crit"], ["1", "idle"], ["1", "idle"]]);
+  assert.equal(requestKpis(list)[0].sub, "1 received · 1 verifying · 1 in progress");
+  const now = Date.parse("2026-12-17T00:00:00Z");
+  assert.equal(dueWords(r("x", "WORKING", false), now), "due in 3 days");
+  assert.equal(dueWords(r("x", "WORKING", false, {dueAt: "2026-12-17T10:00:00Z"}), now), "due within a day");
+  assert.equal(dueWords(r("x", "WORKING", true, {dueAt: "2026-12-10T00:00:00Z"}), now), "7 days overdue");
+  assert.equal(dueWords(r("x", "DONE", false), now), "closed");
+  assert.deepEqual(nextStatuses(r("x", "VERIFYING", false)), ["RECEIVED", "WORKING", "DONE", "REFUSED"]);
+  assert.deepEqual(nextStatuses(r("x", "DONE", false)), [], "a closed request goes nowhere");
+  assert.equal(isClosed({status: "WORKING", closedAt: null}), false);
+});
+
+test("data requests: the form keeps contact details out, checks the dates, and sends whole days in the viewer's time zone", () => {
+  assert.match(contactProblem("Owner at anita@example.in"), /email address/);
+  assert.match(contactProblem("Owner on +91 98450 12345"), /phone number/);
+  assert.equal(contactProblem("Pet owner, client 4f2a…"), null);
+  assert.equal(contactProblem("Visit 2026-12-01"), null, "a date is not a phone number");
+  const form = {...emptyRequest(), receivedDay: "2026-12-10"};
+  assert.deepEqual(Object.keys(requestProblems(form)).sort(), ["dueDay", "organizationId", "requestedBy", "subject"]);
+  const good = {...form, organizationId: "o-a", subject: "Pet owner, client 4f2a…", requestedBy: "Clinic admin", dueDay: "2026-12-24", note: " Came by phone "};
+  assert.deepEqual(requestProblems(good), {});
+  assert.equal(requestProblems({...good, dueDay: "2026-12-09"}).dueDay, "The due day cannot be before the day it was received.");
+  assert.match(requestProblems({...good, requestedBy: "anita@example.in"}).requestedBy, /email address/);
+  const input = toDataRequestInput(good);
+  assert.deepEqual(Object.keys(input), ["organizationId", "kind", "subject", "requestedBy", "receivedAt", "dueAt", "note"]);
+  assert.equal(new Date(input.receivedAt).getHours(), 0);
+  assert.deepEqual([new Date(input.dueAt).getHours(), new Date(input.dueAt).getMinutes()], [23, 59], "due at the end of its day");
+  assert.equal(input.note, "Came by phone");
+  assert.equal("note" in toDataRequestInput({...good, note: "  "}), false);
+  assert.match(today(new Date(2026, 0, 5)), /^2026-01-05$/);
 });
