@@ -229,7 +229,7 @@ Usage
 
 Configuration
 
-- **Five settings.** `billing.restrictAfterDays` (16 to 120 days, 30 by default, an organization may have its own) and `drain.unknownDeviceHours` (the same for every organization) join the three from phase 4. They show on Configuration and an organization's Configuration tab with no new code.
+- **Five settings.** `billing.restrictAfterDays` (16 to 120 days, 30 by default, an organization may have its own) and `drain.maxHours` (the same for every organization: a device drains until it reports a sync or for at most this long, named device or not) join the three from phase 4. They show on Configuration and an organization's Configuration tab with no new code.
 
 ## Tenancy and database
 

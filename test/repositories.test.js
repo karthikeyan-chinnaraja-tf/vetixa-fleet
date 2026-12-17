@@ -827,7 +827,7 @@ test("configuration: the four switches as the API states them, and the five sett
   assert.deepEqual(switches[0], {key: "MAINTENANCE_BANNER", enabled: false, message: "", reason: "", changedBy: "", changedAt: null}, "never changed: no one, no time");
   const settings = await configurationRepository.settings();
   assert.deepEqual(settings.map(s => [s.key, s.value, s.defaultValue, s.overridable]), [["support.maxSessionMinutes", 60, 60, false], ["sync.silentAfterHours", 48, 72, true], ["sync.behindAfterMinutes", 60, 60, true],
-    ["billing.restrictAfterDays", 30, 30, true], ["drain.unknownDeviceHours", 72, 72, false]]);
+    ["billing.restrictAfterDays", 30, 30, true], ["drain.maxHours", 72, 72, false]]);
   assert.deepEqual(settings[1], {
     key: "sync.silentAfterHours", label: "A device counts as silent after no report for", unit: "hours", min: 1, max: 720, defaultValue: 72, value: 48,
     usedBy: "Sync and queues, Fleet overview", overridable: true, reason: "Clinics open six days a week; three days hid a dead reception PC", changedBy: "engineer@fleet.test", changedAt: "2026-12-05T07:00:00.000Z",
@@ -1020,7 +1020,7 @@ test("subscriptions: one standing per organization, its subscription priced at t
   assert.deepEqual(a, {
     organizationId: ORG_A, organization: "Lakeside Veterinary Group", organizationStatus: "LIVE", slug: "lakeside",
     subscription: {organizationId: ORG_A, organization: "Lakeside Veterinary Group", pricePerClinicPaise: 150000, currency: "INR", startsOn: "2025-04-01", trialEndsOn: null, status: "ACTIVE",
-      notes: "Agreed on a call with the owner in March", cancelledAt: null, cancelReason: "", activeClinics: 3, monthlyAmountPaise: 450000, createdBy: "ops@fleet.test", updatedAt: "2026-11-02T06:00:00.000Z"},
+      notes: "Agreed on a call with the owner in March", cancelledAt: null, cancelReason: "", activeClinics: 3, monthlyAmountPaise: 450000, createdBy: "ops@fleet.test", changedBy: null, updatedAt: "2026-11-02T06:00:00.000Z"},
     openInvoices: 1, openAmountPaise: 531000, overdueInvoices: 1, restrictAfterDays: 30, restrictedSince: null, suspendedAt: null,
   });
   assert.deepEqual([b.subscription.trialEndsOn, b.subscription.activeClinics, b.subscription.monthlyAmountPaise, b.openInvoices], ["2098-01-31", 0, 0, 0], "an organization being set up has no active clinics");
@@ -1089,7 +1089,7 @@ test("billing: Ops records an invoice once, marks one paid, moves a due date and
   assert.deepEqual([moved.dueOn, moved.overdueDays], [dayFrom(5), null]);
   assert.equal((await billingRepository.standings()).find(x => x.organizationId === ORG_C).restrictedSince, null);
   const before = await billingRepository.change("due", restricted, "2020-01-01", "Typed the wrong year").then(() => null, e => e);
-  assert.equal(before.code, "CONFLICT", "not to before the day it was issued");
+  assert.equal(before.code, "VALIDATION_FAILED", "not to before the day it was issued");
   const paid = await billingRepository.change("paid", "1a7b0c11-0000-4000-8000-000000000a03", dayFrom(0), "  UTR 9921 0043  ");
   assert.deepEqual([paid.status, paid.paidOn, paid.reference, paid.overdueDays], ["PAID", dayFrom(0), "UTR 9921 0043", null]);
   assert.equal(api.calls.at(-1).variables.reference, "UTR 9921 0043");

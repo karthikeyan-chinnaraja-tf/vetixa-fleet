@@ -32,7 +32,7 @@ function Detail({s, can, remote}) {
           {sub.notes && <span style={{overflowWrap: "anywhere"}}> Notes: {sub.notes}</span>}
         </div>
       ) : <div style={{fontSize: 11.5, color: C.inkSoft}}>No subscription is recorded for this organization.</div>}
-      {sub && <ChangedLine prefix="Set up by" by={sub.createdBy} at={sub.updatedAt}/>}
+      {sub && <ChangedLine prefix={sub.changedBy ? "Last changed by" : "Set up by"} by={sub.changedBy || sub.createdBy} at={sub.updatedAt}/>}
       {sub && sub.status === "CANCELLED" && <div style={{fontSize: 11.5, color: C.inkSoft, overflowWrap: "anywhere"}}>Cancelled {formatDateTime(sub.cancelledAt)}: {sub.cancelReason}</div>}
       <div style={{display: "flex", gap: 6, flexWrap: "wrap"}}>
         {s.slug && <a href={`#org-${s.slug}-subscription`} style={btnXs}>Subscription tab</a>}

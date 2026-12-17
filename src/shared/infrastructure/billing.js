@@ -2,7 +2,7 @@
 // the admin API. Read by Subscriptions, Billing, Usage and an organization's Subscription and Usage tabs.
 import {adminApi} from "./adminApi.js";
 
-const SUBSCRIPTION = "organizationId organizationName pricePerClinicPaise currency startsOn trialEndsOn status notes cancelledAt cancelReason activeClinics monthlyAmountPaise createdByEmail updatedAt";
+const SUBSCRIPTION = "organizationId organizationName pricePerClinicPaise currency startsOn trialEndsOn status notes cancelledAt cancelReason activeClinics monthlyAmountPaise createdByEmail changedByEmail updatedAt";
 const INVOICE = "id organizationId organizationName number periodStart periodEnd clinicCount amountPaise taxPaise totalPaise issuedOn dueOn status overdueDays paidOn paymentReference voidReason createdByEmail createdAt";
 const USAGE = "organizationId organizationName activeClinics seats storageBytes monthStart emailsThisMonth smsThisMonth whatsappThisMonth";
 
@@ -20,7 +20,7 @@ export const CHANGE_INVOICE_DUE_DATE = `mutation FleetChangeInvoiceDueDate($id: 
 export const mapSubscription = s => (s ? {
   organizationId: s.organizationId, organization: s.organizationName, pricePerClinicPaise: s.pricePerClinicPaise, currency: s.currency || "INR",
   startsOn: s.startsOn, trialEndsOn: s.trialEndsOn || null, status: s.status, notes: s.notes || "", cancelledAt: s.cancelledAt || null, cancelReason: s.cancelReason || "",
-  activeClinics: s.activeClinics, monthlyAmountPaise: s.monthlyAmountPaise, createdBy: s.createdByEmail, updatedAt: s.updatedAt,
+  activeClinics: s.activeClinics, monthlyAmountPaise: s.monthlyAmountPaise, createdBy: s.createdByEmail, changedBy: s.changedByEmail || null, updatedAt: s.updatedAt,
 } : null);
 
 export const mapStanding = s => ({

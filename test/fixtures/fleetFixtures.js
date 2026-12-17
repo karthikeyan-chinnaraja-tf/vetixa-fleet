@@ -335,7 +335,7 @@ const settings = [
     reason: null, changedByEmail: null, changedAt: null, overrides: []},
   {key: "billing.restrictAfterDays", label: "Stop SMS and block new seats and clinics this many days after an unpaid invoice was due", unit: "days", min: 16, max: 120, defaultValue: 30, value: 30, usedBy: "Billing, the clinic API", overridable: true,
     reason: null, changedByEmail: null, changedAt: null, overrides: []},
-  {key: "drain.unknownDeviceHours", label: "After a suspension, accept writes that name no device for", unit: "hours", min: 1, max: 720, defaultValue: 72, value: 72, usedBy: "The clinic API", overridable: false,
+  {key: "drain.maxHours", label: "After a suspension or restriction begins, accept a device's queued writes for at most", unit: "hours", min: 1, max: 720, defaultValue: 72, value: 72, usedBy: "The clinic API", overridable: false,
     reason: null, changedByEmail: null, changedAt: null, overrides: []},
 ];
 

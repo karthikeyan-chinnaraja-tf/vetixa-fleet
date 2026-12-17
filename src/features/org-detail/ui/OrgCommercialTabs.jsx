@@ -54,7 +54,7 @@ function StandingCard({org, standing, can}) {
         {s.suspendedAt && <div style={{fontSize: 11.5, color: C.inkSoft, lineHeight: 1.5}}>Suspended {formatDateTime(s.suspendedAt)}, on Organizations. The clinic app is read only once each device has sent the changes it queued.</div>}
         {sub && sub.notes && <div style={{fontSize: 11.5, color: C.inkSoft, overflowWrap: "anywhere"}}>Notes: {sub.notes}</div>}
         {sub && sub.status === "CANCELLED" && <div style={{fontSize: 11.5, color: C.inkSoft, overflowWrap: "anywhere"}}>Cancelled {formatDateTime(sub.cancelledAt)}: {sub.cancelReason}</div>}
-        {sub && <ChangedLine prefix="Set up by" by={sub.createdBy} at={sub.updatedAt}/>}
+        {sub && <ChangedLine prefix={sub.changedBy ? "Last changed by" : "Set up by"} by={sub.changedBy || sub.createdBy} at={sub.updatedAt}/>}
         {can && (
           <div style={{display: "flex", gap: 6, flexWrap: "wrap"}}>
             <button type="button" style={btnXs} aria-expanded={open === "set"} onClick={toggle("set")}>{sub ? "Change…" : "Set up a subscription…"}</button>

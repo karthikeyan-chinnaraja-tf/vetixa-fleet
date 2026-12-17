@@ -443,8 +443,9 @@ function resolversFor(fx, options) {
       if (values.trialEndsOn && values.trialEndsOn < values.startsOn) throw refuse("VALIDATION_FAILED", "The trial cannot end before the subscription starts.", {field: "input.trialEndsOn"});
       const o = listed(organizationId);
       let x = fx.subscriptions.find(y => y.organizationId === o.id);
-      if (!x) { x = {organizationId: o.id, organizationName: o.name, currency: "INR", createdByEmail: fx.me.email}; fx.subscriptions.push(x); }
-      Object.assign(x, values, {status: "ACTIVE", cancelledAt: null, cancelReason: null, updatedAt: NOW_ISO()});
+      const existed = !!x;
+      if (!x) { x = {organizationId: o.id, organizationName: o.name, currency: "INR", createdByEmail: fx.me.email, changedByEmail: null}; fx.subscriptions.push(x); }
+      Object.assign(x, values, {status: "ACTIVE", cancelledAt: null, cancelReason: null, updatedAt: NOW_ISO()}, existed ? {changedByEmail: fx.me.email} : {});
       return subscriptionView(x);
     },
     cancelSubscription: ({organizationId, reason}) => {
@@ -452,7 +453,7 @@ function resolversFor(fx, options) {
       const o = listed(organizationId);
       const x = fx.subscriptions.find(y => y.organizationId === o.id && y.status === "ACTIVE");
       if (!x) throw refuse("CONFLICT", "That organization has no active subscription.");
-      Object.assign(x, {status: "CANCELLED", cancelledAt: NOW_ISO(), cancelReason: r, updatedAt: NOW_ISO()});
+      Object.assign(x, {status: "CANCELLED", cancelledAt: NOW_ISO(), cancelReason: r, changedByEmail: fx.me.email, updatedAt: NOW_ISO()});
       return subscriptionView(x);
     },
     recordInvoice: ({input}) => {
@@ -475,7 +476,9 @@ function resolversFor(fx, options) {
     markInvoicePaid: ({id, paidOn, reference}) => {
       isoDay(paidOn, "paidOn");
       const ref = lengthOf(reference, 3, 120, "Give the payment reference, 3 to 120 characters.", "reference");
-      const i = issued(invoiceOf(id));
+      const found = invoiceOf(id);
+      if (paidOn < found.issuedOn || paidOn > today()) throw refuse("VALIDATION_FAILED", "The payment date must be between the issue date and today.", {field: "paidOn"});
+      const i = issued(found);
       Object.assign(i, {status: "PAID", paidOn, paymentReference: ref});
       return invoiceView(i);
     },
@@ -489,7 +492,8 @@ function resolversFor(fx, options) {
       isoDay(dueOn, "dueOn");
       reasonOf(reason);
       const i = invoiceOf(id);
-      if (i.status !== "ISSUED" || dueOn < i.issuedOn) throw refuse("CONFLICT", "Only an issued invoice can move, and not to before the day it was issued.");
+      if (dueOn < i.issuedOn) throw refuse("VALIDATION_FAILED", "The due date cannot be before the invoice was issued.", {field: "dueOn"});
+      if (i.status !== "ISSUED") throw refuse("CONFLICT", "Only an issued invoice can move.");
       i.dueOn = dueOn;
       return invoiceView(i);
     },

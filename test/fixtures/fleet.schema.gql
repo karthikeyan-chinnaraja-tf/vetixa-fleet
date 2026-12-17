@@ -963,6 +963,8 @@ type FleetSubscription {
   activeClinics: Int!
   monthlyAmountPaise: Float!
   createdByEmail: String!
+  """Who last set or cancelled it; null if nobody has since it was created."""
+  changedByEmail: String
   updatedAt: AWSDateTime!
 }
 
@@ -1094,7 +1096,7 @@ type Query {
   dataRequests(status: FleetDataRequestStatus): [FleetDataRequest!]!
   """Viewer and up. One row per organization that is not deleted."""
   billing: [FleetBillingStanding!]!
-  """Viewer and up. Newest first."""
+  """Viewer and up. The newest 500, newest first. An unknown organization is NOT_FOUND."""
   invoices(organizationId: ID, status: FleetInvoiceStatus): [FleetInvoice!]!
   """Viewer and up."""
   usage(organizationId: ID!): FleetUsage!
@@ -1178,7 +1180,7 @@ type Mutation {
   cancelSubscription(organizationId: ID!, reason: String!): FleetSubscription!
   """Ops and Engineer. The number must be the accounting tool's, and unique."""
   recordInvoice(input: FleetInvoiceInput!): FleetInvoice!
-  """Ops and Engineer. Only an issued invoice."""
+  """Ops and Engineer. Only an issued invoice; paid on or after the day it was issued, and not in the future."""
   markInvoicePaid(id: ID!, paidOn: AWSDate!, reference: String!): FleetInvoice!
   """Ops and Engineer, a reason. Only an issued invoice."""
   voidInvoice(id: ID!, reason: String!): FleetInvoice!
