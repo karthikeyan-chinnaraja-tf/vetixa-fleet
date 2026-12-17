@@ -4,12 +4,17 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {parseSchema, parseOperation, validateOperation} from "./support/miniGraphql.js";
 import {ME_QUERY, SAVE_PREFERENCES} from "../src/shared/infrastructure/me.repository.js";
-import {ORGANIZATIONS_QUERY} from "../src/shared/infrastructure/organizationsDirectory.js";
+import {ORGANIZATIONS_QUERY, ORGANIZATION_CHOICES_QUERY, ORGANIZATION_CLINICS_QUERY} from "../src/shared/infrastructure/organizationsDirectory.js";
+import {SYNC_SUMMARY_QUERY, DEVICES_QUERY, SYNC_FAILURES_QUERY} from "../src/shared/infrastructure/deviceSync.js";
 import {AUDIT_EVENTS_QUERY, DATA_ACCESS_QUERY} from "../src/shared/infrastructure/auditEvents.js";
 import {ORGANIZATION_QUERY} from "../src/features/org-detail/infrastructure/org-detail.repository.js";
 import {DIRECTORY_QUERY, CLINICS_QUERY, ACTIVITY_QUERY} from "../src/features/audit/infrastructure/audit.repository.js";
 import {ORGS_QUERY, REFERENCE_DATA_QUERY} from "../src/features/reference-data/infrastructure/reference-data.repository.js";
-import {APP_RELEASES_QUERY} from "../src/features/app-releases/infrastructure/app-releases.repository.js";
+import {APP_RELEASES_QUERY, DEVICE_VERSIONS_QUERY} from "../src/features/app-releases/infrastructure/app-releases.repository.js";
+import {OVERVIEW_QUERY} from "../src/features/overview/infrastructure/overview.repository.js";
+import {QUEUES_QUERY} from "../src/features/sync/infrastructure/sync.repository.js";
+import {JOBS_QUERY, JOB_RUNS_QUERY} from "../src/features/jobs/infrastructure/jobs.repository.js";
+import {SECURITY_SUMMARY_QUERY, SECURITY_EVENTS_QUERY} from "../src/features/security-events/infrastructure/security-events.repository.js";
 import {SETTINGS_QUERY, SAVE_PREFERENCES as SETTINGS_SAVE} from "../src/features/settings/infrastructure/settings.repository.js";
 
 const schema = parseSchema(readFileSync(new URL("./fixtures/fleet.schema.gql", import.meta.url), "utf8"));
@@ -18,16 +23,31 @@ const check = document => validateOperation(schema, parseOperation(document));
 const DOCUMENTS = {
   ME_QUERY, SAVE_PREFERENCES, ORGANIZATIONS_QUERY, AUDIT_EVENTS_QUERY, DATA_ACCESS_QUERY, ORGANIZATION_QUERY,
   DIRECTORY_QUERY, CLINICS_QUERY, ACTIVITY_QUERY, ORGS_QUERY, REFERENCE_DATA_QUERY, APP_RELEASES_QUERY, SETTINGS_QUERY, SETTINGS_SAVE,
+  ORGANIZATION_CHOICES_QUERY, ORGANIZATION_CLINICS_QUERY, OVERVIEW_QUERY, DEVICE_VERSIONS_QUERY, SYNC_SUMMARY_QUERY, DEVICES_QUERY, SYNC_FAILURES_QUERY, QUEUES_QUERY,
+  JOBS_QUERY, JOB_RUNS_QUERY, SECURITY_SUMMARY_QUERY, SECURITY_EVENTS_QUERY,
 };
 
 for (const [name, document] of Object.entries(DOCUMENTS)) {
   test(`${name} is valid against the SDL`, () => { assert.deepEqual(check(document), []); });
 }
 
-test("the app only uses fields the SDL has: every root field it calls is one of the nine queries or the one mutation", () => {
+test("the app only uses fields the SDL has: every root field it calls is one of the eighteen queries or the one mutation", () => {
   const roots = new Set();
   for (const document of Object.values(DOCUMENTS)) for (const s of parseOperation(document).selections) roots.add(s.name);
-  assert.deepEqual([...roots].sort(), ["activity", "appReleases", "auditEvents", "dataAccessEvents", "me", "organization", "organizations", "referenceData", "savePreferences", "team"]);
+  assert.deepEqual([...roots].sort(), [
+    "activity", "appReleases", "auditEvents", "dataAccessEvents", "devices", "jobRuns", "jobs", "me", "organization", "organizations", "overview", "queues",
+    "referenceData", "savePreferences", "securityEvents", "securitySummary", "syncFailures", "syncSummary", "team",
+  ]);
+});
+
+test("the checker refuses a phase 2 query the real API would refuse", () => {
+  const refused = (document, pattern) => assert.match(check(document).join("\n"), pattern);
+  refused("query Q($f: FleetDeviceFilter) { devices(filter: $f) { nextCursor } }", /\$f is FleetDeviceFilter but filter is FleetDeviceFilter!/);
+  refused("query { syncFailures { nextCursor } }", /argument organizationId is required/);
+  refused("query Q($id: ID!) { syncFailures(organizationId: $id) { items { id recordId } } }", /no field recordId on FleetSyncFailure/);
+  refused("query { queues { queues { name oldestMessageAge } } }", /no field oldestMessageAge on FleetQueue/);
+  refused("query { jobs { name nextRunAt } }", /no field nextRunAt on FleetJob/);
+  refused("query { overview { uptime } }", /no field uptime on FleetOverview/);
 });
 
 test("the checker refuses what the real API would refuse", () => {

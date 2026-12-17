@@ -9,7 +9,7 @@ const deferred = {deferred: true};
 
 export const MODULES = [
   {section: "Fleet", about: "Organizations and getting them live", short: "Fleet", icon: "grid", items: [
-    item("overview", "Fleet overview", "grid", "#overview"),
+    item("overview", "Fleet overview", "grid", "#overview", wired),
     item("orgs", "Organizations", "org", "#organizations", {count: 42, ...wired}),
     item("orgdetail", "Org detail", "building", "#org-harborview", {sub: true, sampleRoute: true, ...wired}),
     item("provision", "Provisioning", "wand", "#provisioning", {count: 2, accent: "terra"}),
@@ -17,10 +17,10 @@ export const MODULES = [
   ]},
   {section: "Monitoring", about: "What is happening right now", short: "Monitor", icon: "pulse", items: [
     item("health", "Health & SLOs", "pulse", "#health", deferred),
-    item("sync", "Sync & queues", "refresh", "#sync", {count: 14, accent: "terra"}),
-    item("jobs", "Scheduled jobs", "clock", "#jobs", {count: 3, accent: "terra"}),
+    item("sync", "Sync & queues", "refresh", "#sync", {count: 14, accent: "terra", ...wired}),
+    item("jobs", "Scheduled jobs", "clock", "#jobs", {count: 3, accent: "terra", ...wired}),
     item("incidents", "Incidents", "siren", "#incidents", {count: 3, accent: "red", ...deferred}),
-    item("security", "Security events", "shield", "#security-events", {count: 3, accent: "red"}),
+    item("security", "Security events", "shield", "#security-events", {count: 3, accent: "red", ...wired}),
   ]},
   {section: "Maintenance", about: "Changes you roll out", short: "Maintain", icon: "rocket", items: [
     item("releases", "Migrations", "rocket", "#releases", {count: 1, accent: "red"}),

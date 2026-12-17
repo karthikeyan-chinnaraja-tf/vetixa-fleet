@@ -16,3 +16,13 @@ export function sizeLabel(bytes) {
   return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 export const shortHash = hash => (hash && hash.length > 16 ? `${hash.slice(0, 8)}…${hash.slice(-6)}` : hash || "");
+
+// How a version that devices report relates to the feed: an exact match on platform and version, nothing inferred.
+// Platform names are compared without case because the feed and the devices may spell them differently.
+export function versionTag(channels, v) {
+  const same = c => String(c.platform).toLowerCase() === String(v.platform).toLowerCase();
+  const revokedOn = channels.filter(c => same(c) && c.revoked.some(r => r.version === v.version));
+  if (revokedOn.length) return {label: `Revoked on ${revokedOn.map(c => c.channel).join(", ")}`, tone: "crit"};
+  const latestOn = channels.filter(c => same(c) && c.latest && c.latest.version === v.version);
+  return latestOn.length ? {label: `Latest on ${latestOn.map(c => c.channel).join(", ")}`, tone: "ok"} : null;
+}

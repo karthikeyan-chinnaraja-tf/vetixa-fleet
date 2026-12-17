@@ -1,4 +1,4 @@
-// OrgDetailPage.jsx — one organization. The header, Overview, Clinics and Audit read the admin API.
+// OrgDetailPage.jsx — one organization. The header, Overview, Clinics, Devices and sync, and Audit read the admin API.
 // The other tabs have no API yet: against a real API they say so, and in sample mode they show the design's sample.
 import React from "react";
 import {C, FONT_SANS, FI, Pill, OrgMark, Mono, btnLine, btnTerra, FleetShell, navigate, Remote, LaterPhase} from "../../../shared/ui/index.js";
@@ -6,6 +6,7 @@ import {formatDate} from "../../../shared/domain/time.js";
 import {useOrgDetail} from "../application/useOrgDetail.js";
 import {ORG_STATE} from "../domain/org-detail.rules.js";
 import {LiveOverview, ClinicsCard, OrgAuditCard} from "./OrgLiveTabs.jsx";
+import {OrgSyncTab} from "./OrgSyncTab.jsx";
 import {OrgSampleOverview} from "./OrgSampleOverview.jsx";
 import {SampleUsersCard, SampleAddClinic, DevicesSyncTab, OrgFlagsTab, OrgUsageTab, SampleOrgAccess} from "./OrgTabs.jsx";
 import {OrgSubscriptionTab} from "./OrgSubscriptionTab.jsx";
@@ -24,7 +25,6 @@ const TABS = [
 
 // What each tab without an API will show, and what the backend has to provide first.
 const LATER = {
-  sync: {icon: "refresh", title: "Devices and sync", body: "Each device's app version, last sync, and pending and failed changes, with the server queues for this organization.", needs: "the device heartbeat, planned for phase 2."},
   subscription: {icon: "calendar", title: "Subscription", body: "Billing is recorded by hand for now. Pricing is one flat price per clinic per month with unlimited staff; the amount is not decided.", needs: "a place to record invoices and payments for an organization."},
   config: {icon: "gear", title: "Configuration", body: "This organization's own settings and any override of a fleet-wide value.", needs: "platform settings and per-organization overrides."},
   flags: {icon: "flag", title: "Feature flags", body: "Which flags are on for this organization and why.", needs: "flags and overrides in the platform schema."},
@@ -82,7 +82,7 @@ function TabStrip({tab, setTab}) {
 
 function TabBody({detail, tab, orgKey}) {
   const sample = detail.source === "sample";
-  if (tab === "overview") return sample ? <OrgSampleOverview/> : <LiveOverview detail={detail} clinicsHref={`#${routeOf(orgKey, "clinics")}`}/>;
+  if (tab === "overview") return sample ? <OrgSampleOverview/> : <LiveOverview detail={detail} clinicsHref={`#${routeOf(orgKey, "clinics")}`} syncHref={`#${routeOf(orgKey, "sync")}`}/>;
   if (tab === "clinics") {
     if (!sample) return <ClinicsCard detail={detail}/>;
     return (
@@ -92,6 +92,7 @@ function TabBody({detail, tab, orgKey}) {
       </div>
     );
   }
+  if (tab === "sync" && !sample) return <OrgSyncTab detail={detail}/>;
   if (tab === "audit") {
     return (
       <React.Fragment>

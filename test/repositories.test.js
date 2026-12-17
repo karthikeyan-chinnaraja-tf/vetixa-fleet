@@ -10,6 +10,12 @@ import {referenceDataRepository} from "../src/features/reference-data/infrastruc
 import {appReleasesRepository} from "../src/features/app-releases/infrastructure/app-releases.repository.js";
 import {settingsRepository} from "../src/features/settings/infrastructure/settings.repository.js";
 import {meRepository} from "../src/shared/infrastructure/me.repository.js";
+import {overviewRepository} from "../src/features/overview/infrastructure/overview.repository.js";
+import {syncRepository} from "../src/features/sync/infrastructure/sync.repository.js";
+import {jobsRepository} from "../src/features/jobs/infrastructure/jobs.repository.js";
+import {securityEventsRepository} from "../src/features/security-events/infrastructure/security-events.repository.js";
+import {toEventFilter, EMPTY_EVENT_FILTER} from "../src/features/security-events/domain/security-events.rules.js";
+import {EMPTY_DEVICE_FILTER} from "../src/shared/domain/deviceState.js";
 import {toApiFilter, EMPTY_FILTER} from "../src/features/audit/domain/audit.rules.js";
 
 test("organizations: one row per organization, with only what the API returns", async () => {
@@ -205,11 +211,20 @@ test("me: preferences that are missing or not an object read as none", async () 
 
 test("an API refusal reaches the caller as it is", async () => {
   useFixtureApi({fail: "graphql"});
-  for (const load of [organizationsRepository.load, auditRepository.load, appReleasesRepository.load, settingsRepository.load, () => referenceDataRepository.load(), () => orgDetailRepository.load("lakeside")]) {
+  const id = FIXTURE_ORG.id;
+  const loads = [
+    organizationsRepository.load, auditRepository.load, appReleasesRepository.load, settingsRepository.load, () => referenceDataRepository.load(), () => orgDetailRepository.load("lakeside"),
+    overviewRepository.load, appReleasesRepository.deviceVersions, syncRepository.load, jobsRepository.load, securityEventsRepository.load,
+    () => syncRepository.summary(id), () => syncRepository.clinics(id), () => syncRepository.devices(id, EMPTY_DEVICE_FILTER, null), () => syncRepository.failures(id, null), syncRepository.queues,
+    () => jobsRepository.runs({}, null), () => securityEventsRepository.summary(id), () => securityEventsRepository.events({organizationId: id}, null),
+    () => orgDetailRepository.syncSummary(id), () => orgDetailRepository.devices(id, EMPTY_DEVICE_FILTER, null), () => orgDetailRepository.syncFailures(id, null),
+  ];
+  for (const load of loads) {
     await assert.rejects(load(), e => e.kind === "api" && e.code === "INTERNAL" && e.requestId === "req_fixture");
   }
   useFixtureApi({fail: "network"});
   await assert.rejects(organizationsRepository.load(), e => e.kind === "network");
+  for (const load of [overviewRepository.load, syncRepository.queues, jobsRepository.load, () => securityEventsRepository.summary(id)]) await assert.rejects(load(), e => e.kind === "network");
 });
 
 test("sample mode: every wired repository answers from sample data and makes no request", async () => {
@@ -229,4 +244,260 @@ test("sample mode: every wired repository answers from sample data and makes no 
   const settings = await settingsRepository.load();
   assert.equal(settings.source, "sample");
   assert.deepEqual((await settingsRepository.savePreferences({rows: "25"})).preferences, {rows: "25"});
+  const overview = await overviewRepository.load();
+  assert.equal(overview.source, "sample");
+  assert.ok(overview.ORGS.length > 0 && overview.KPIS.length > 0);
+  const sync = await syncRepository.load();
+  assert.equal(sync.source, "sample");
+  assert.ok(sync.DEVICES.length > 0);
+  const jobs = await jobsRepository.load();
+  assert.equal(jobs.source, "sample");
+  assert.ok(jobs.JOBS.length > 0 && jobs.NEXT.length > 0);
+  const security = await securityEventsRepository.load();
+  assert.equal(security.source, "sample");
+  assert.ok(security.EVENTS.length > 0 && security.THRESHOLDS.length > 0);
+});
+
+test("sample mode makes no request at all", async () => {
+  const api = useFixtureApi();
+  useSampleMode();
+  await Promise.all([overviewRepository.load(), syncRepository.load(), jobsRepository.load(), securityEventsRepository.load()]);
+  assert.equal(api.calls.length, 0);
+});
+
+// ---- Phase 2: telemetry ----
+
+test("fleet overview: the fleet's counts, one row per organization, versions in use", async () => {
+  const api = useFixtureApi();
+  const page = await overviewRepository.load();
+  assert.equal(api.calls.length, 1, "one request for the whole page");
+  assert.equal(page.source, "api");
+  assert.equal(page.generatedAt, "2026-12-10T09:46:00.000Z");
+  assert.deepEqual(page.totals, {organizations: 3, clinics: 5, staff: 43, devices: 32, failing: 5, silent: 5, pending: 293, failed: 11, jobs: 6, unhealthyJobs: 4, warnings: 9});
+  assert.equal(page.deadLetters, 2);
+  assert.deepEqual(page.versions, [
+    {platform: "windows", version: "5.2.1", devices: 19}, {platform: "android", version: "5.0.9", devices: 1}, {platform: "windows", version: "5.1.4", devices: 6}, {platform: "android", version: "5.2.0", devices: 6},
+  ]);
+  assert.deepEqual(page.orgs[0], {
+    id: FIXTURE_ORG.id, name: "Lakeside Veterinary Group", code: "lakeside", route: "org-lakeside", mark: "LV", color: page.orgs[0].color,
+    clinics: 4, staff: 37, devices: 32, failing: 5, silent: 5, pending: 293, failed: 11, warnings: 9, lastActivityAt: "2026-12-10T09:41:07.000Z",
+  });
+  assert.deepEqual(page.orgs.map(o => o.route), ["org-lakeside", "org-northgate", "org-peepaltree"]);
+  assert.deepEqual([page.orgs[1].devices, page.orgs[1].lastActivityAt], [0, null]);
+  for (const key of ["plan", "uptime", "p95", "storage", "incidents", "health", "spark", "version"]) assert.equal(key in page.orgs[0], false, key);
+});
+
+test("fleet overview: no organizations is an empty page, and unread queues leave the dead-letter count unknown", async () => {
+  useFixtureApi({empty: true});
+  const page = await overviewRepository.load();
+  assert.deepEqual([page.orgs, page.versions, page.totals.organizations, page.totals.devices, page.totals.jobs], [[], [], 0, 0, 0]);
+  assert.equal(page.deadLetters, null, "null from the API stays unknown; it is never turned into zero");
+  const api = useFixtureApi();
+  api.fixtures.overview.deadLetterMessages = 0;
+  assert.equal((await overviewRepository.load()).deadLetters, 0, "a real zero stays a zero");
+});
+
+test("app releases: devices on each version come from the fleet overview", async () => {
+  const api = useFixtureApi();
+  const page = await appReleasesRepository.deviceVersions();
+  assert.deepEqual([page.generatedAt, page.devices, page.versions.length], ["2026-12-10T09:46:00.000Z", 32, 4]);
+  assert.deepEqual(page.versions[0], {platform: "windows", version: "5.2.1", devices: 19});
+  assert.match(api.calls[0].query, /overview/);
+  useFixtureApi({empty: true});
+  assert.deepEqual(await appReleasesRepository.deviceVersions(), {generatedAt: "2026-12-10T09:46:00.000Z", devices: 0, versions: []});
+});
+
+test("sync: the page starts from the organizations to pick from", async () => {
+  useFixtureApi();
+  const page = await syncRepository.load();
+  assert.equal(page.source, "api");
+  assert.deepEqual(page.orgs.map(o => [o.name, o.slug]), [["Lakeside Veterinary Group", "lakeside"], ["North Gate Animal Hospital", "northgate"], ["Peepal Tree Pet Clinic", "peepaltree"]]);
+  assert.equal(page.orgs[0].id, FIXTURE_ORG.id);
+  assert.deepEqual((await syncRepository.clinics(FIXTURE_ORG.id)).slice(0, 2), [{id: "c-a1", name: "Lakeside Indiranagar"}, {id: "c-a2", name: "Lakeside Whitefield"}]);
+  useFixtureApi({empty: true});
+  assert.deepEqual(await syncRepository.load(), {source: "api", orgs: []});
+});
+
+test("sync: one organization's summary, as the API counted it", async () => {
+  const api = useFixtureApi();
+  const s = await syncRepository.summary(FIXTURE_ORG.id);
+  assert.deepEqual(api.calls[0].variables, {id: FIXTURE_ORG.id});
+  assert.deepEqual(s, {
+    organizationId: FIXTURE_ORG.id, devices: 32, healthy: 18, behind: 4, failing: 5, silent: 5, pending: 293, failed: 11, lastHeartbeatAt: "2026-12-10T09:40:00.000Z",
+    versions: [{platform: "windows", version: "5.2.1", devices: 19}, {platform: "android", version: "5.0.9", devices: 1}, {platform: "windows", version: "5.1.4", devices: 6}, {platform: "android", version: "5.2.0", devices: 6}],
+  });
+});
+
+test("sync: an organization with no devices has a summary of zeros, no heartbeat, and empty lists", async () => {
+  useFixtureApi();
+  const other = (await syncRepository.load()).orgs[1].id;
+  assert.deepEqual(await syncRepository.summary(other), {organizationId: other, devices: 0, healthy: 0, behind: 0, failing: 0, silent: 0, pending: 0, failed: 0, lastHeartbeatAt: null, versions: []});
+  assert.deepEqual(await syncRepository.devices(other, EMPTY_DEVICE_FILTER, null), {items: [], nextCursor: null});
+  assert.deepEqual(await syncRepository.failures(other, null), {items: [], nextCursor: null});
+  assert.deepEqual(await orgDetailRepository.syncSummary(other), await syncRepository.summary(other));
+  assert.deepEqual(await orgDetailRepository.devices(other, EMPTY_DEVICE_FILTER, null), {items: [], nextCursor: null});
+  assert.deepEqual(await orgDetailRepository.syncFailures(other, null), {items: [], nextCursor: null});
+});
+
+test("sync: devices, pages of 25 following the cursor, with what a device did not report left empty", async () => {
+  const api = useFixtureApi();
+  const first = await syncRepository.devices(FIXTURE_ORG.id, EMPTY_DEVICE_FILTER, null);
+  assert.deepEqual(api.calls[0].variables, {filter: {organizationId: FIXTURE_ORG.id}, page: {limit: 25}}, "an empty filter is not sent");
+  assert.equal(first.items.length, 25);
+  assert.deepEqual(first.items[0], {
+    id: "dev-00", name: "Reception PC", platform: "windows", os: "Windows 11", version: "5.2.1", user: "Arjun Nambiar", clinicId: "c-a1", clinic: "Lakeside Indiranagar",
+    state: "FAILING", pending: 41, failed: 3, lastPullAt: "2026-12-10T09:38:00.000Z", lastPushAt: "2026-12-10T06:02:00.000Z", errorCode: "ROW_VERSION_STALE", errorAt: "2026-12-10T09:38:00.000Z",
+    firstSeenAt: "2025-03-20T05:00:00.000Z", lastSeenAt: "2026-12-10T09:40:00.000Z",
+  });
+  assert.deepEqual(first.items[1], {
+    id: "dev-01", name: "", platform: "android", os: "", version: "5.0.9", user: "", clinicId: null, clinic: "", state: "SILENT", pending: 0, failed: 0,
+    lastPullAt: null, lastPushAt: null, errorCode: "", errorAt: null, firstSeenAt: "2026-11-02T05:00:00.000Z", lastSeenAt: "2026-12-04T05:00:00.000Z",
+  });
+  const second = await syncRepository.devices(FIXTURE_ORG.id, EMPTY_DEVICE_FILTER, first.nextCursor);
+  assert.deepEqual(api.calls[1].variables.page, {limit: 25, cursor: first.nextCursor});
+  assert.deepEqual([second.items.length, second.nextCursor], [7, null]);
+});
+
+test("sync: the state, clinic and app version filters reach the API as the viewer set them", async () => {
+  const api = useFixtureApi();
+  const failing = await syncRepository.devices(FIXTURE_ORG.id, {...EMPTY_DEVICE_FILTER, state: "FAILING"}, null);
+  assert.deepEqual(api.calls[0].variables.filter, {organizationId: FIXTURE_ORG.id, state: "FAILING"});
+  assert.deepEqual(failing.items.map(d => d.id), ["dev-00", "dev-06", "dev-14", "dev-22", "dev-30"]);
+  assert.ok(failing.items.every(d => d.state === "FAILING"), "the state is the API's, as sent");
+  const narrowed = await orgDetailRepository.devices(FIXTURE_ORG.id, {state: "FAILING", clinicId: "c-a2", appVersion: ""}, null);
+  assert.deepEqual(api.calls[1].variables.filter, {organizationId: FIXTURE_ORG.id, clinicId: "c-a2", state: "FAILING"});
+  assert.deepEqual(narrowed.items.map(d => d.id), ["dev-22"]);
+  assert.equal((await syncRepository.devices(FIXTURE_ORG.id, {state: "", clinicId: "", appVersion: "5.1.4"}, null)).items.length, 6);
+  assert.deepEqual(await syncRepository.devices(FIXTURE_ORG.id, {state: "HEALTHY", clinicId: "", appVersion: "5.0.9"}, null), {items: [], nextCursor: null}, "a filter that matches nothing is an empty page");
+});
+
+test("sync: a change a device gave up on says the kind of change and why, never which record or its values", async () => {
+  const api = useFixtureApi();
+  const first = await syncRepository.failures(FIXTURE_ORG.id, null);
+  assert.deepEqual(api.calls[0].variables, {id: FIXTURE_ORG.id, page: {limit: 25}});
+  assert.deepEqual(first.items[0], {
+    id: "sf-00", deviceId: "dev-00", device: "Reception PC", clinic: "Lakeside Indiranagar", user: "Arjun Nambiar", entity: "visit", operation: "UPDATE", errorCode: "ROW_VERSION_STALE", attempts: 8,
+    firstFailedAt: "2026-12-10T06:02:00.000Z", lastFailedAt: "2026-12-10T09:38:00.000Z",
+  });
+  assert.deepEqual([first.items[1].device, first.items[1].clinic, first.items[1].user], ["", "", ""]);
+  for (const row of first.items) for (const key of ["recordId", "entityId", "publicId", "payload", "values", "changes", "before", "after"]) assert.equal(key in row, false, key);
+  assert.doesNotMatch(api.calls[0].query, /recordId|entityId|payload|values/);
+  const rest = await orgDetailRepository.syncFailures(FIXTURE_ORG.id, first.nextCursor);
+  assert.deepEqual([first.items.length, rest.items.length, rest.nextCursor], [25, 5, null]);
+});
+
+test("queues: one row per queue when they were read", async () => {
+  useFixtureApi();
+  const reading = await syncRepository.queues();
+  assert.deepEqual([reading.available, reading.unavailableReason, reading.checkedAt], [true, "", "2026-12-10T09:45:00.000Z"]);
+  assert.deepEqual(reading.queues, [
+    {name: "notification-jobs", waiting: 37, inFlight: 4, delayed: 1, deadLetter: 2}, {name: "reminder-due", waiting: 0, inFlight: 0, delayed: 0, deadLetter: 0}, {name: "file-processing", waiting: 3, inFlight: 1, delayed: 0, deadLetter: 0},
+  ]);
+});
+
+test("queues: an unavailable reading carries its reason and no rows, so no zero can be shown for a queue", async () => {
+  const api = useFixtureApi({empty: true});
+  assert.deepEqual(await syncRepository.queues(), {available: false, unavailableReason: "The local API has no queues to read.", checkedAt: null, queues: []});
+  api.fixtures.queues = {available: false, unavailableReason: null, checkedAt: "2026-12-10T09:45:00.000Z", queues: [{name: "notification-jobs", waiting: 0, inFlight: 0, delayed: 0, deadLetter: 0}]};
+  assert.deepEqual(await syncRepository.queues(), {available: false, unavailableReason: "", checkedAt: "2026-12-10T09:45:00.000Z", queues: []}, "rows sent with an unavailable reading are not kept");
+  api.fixtures.queues = {available: true, unavailableReason: null, checkedAt: "2026-12-10T09:45:00.000Z", queues: []};
+  assert.deepEqual((await syncRepository.queues()).queues, [], "read, and there are none");
+});
+
+test("jobs: each job with the API's state, its schedule as written, and its last run", async () => {
+  const api = useFixtureApi();
+  const page = await jobsRepository.load();
+  assert.equal(page.source, "api");
+  assert.deepEqual(page.jobs.map(j => [j.name, j.schedule, j.state]), [
+    ["reminder-due-scan", "rate(15 minutes)", "OK"], ["outbox-dispatcher", "rate(1 minute)", "RUNNING"], ["nightly-schema-dump", "cron(30 0 * * ? *)", "FAILED"],
+    ["tombstone-purge", "cron(0 4 ? * SUN *)", "LATE"], ["usage-rollup", "rate(1 hour)", "STUCK"], ["trial-expiry-check", "cron(0 9 L * ? *)", "NEVER_RAN"],
+  ]);
+  assert.deepEqual(page.jobs[0], {
+    name: "reminder-due-scan", schedule: "rate(15 minutes)", state: "OK", lastSuccessAt: "2026-12-10T09:30:11.000Z", runs24h: 96, failures24h: 0,
+    lastRun: {id: "jr-00", job: "reminder-due-scan", status: "SUCCEEDED", startedAt: "2026-12-10T09:30:00.000Z", finishedAt: "2026-12-10T09:30:11.000Z", durationMs: 11000, processed: 42, failed: 0, error: ""},
+  });
+  assert.equal(page.jobs[2].lastRun.error, "QueryCanceled: canceling statement due to statement timeout");
+  assert.deepEqual(page.jobs[1].lastRun, {id: "jr-01", job: "outbox-dispatcher", status: "RUNNING", startedAt: "2026-12-10T09:44:00.000Z", finishedAt: null, durationMs: null, processed: null, failed: null, error: ""}, "a run still going has no end, no duration and no counts: unknown, not zero");
+  assert.doesNotMatch(api.calls[0].query, /intervalSeconds/, "the state is the API's; Fleet does not ask for what it would need to work it out again");
+});
+
+test("jobs: a job that never ran has no last run and no last success", async () => {
+  useFixtureApi();
+  const never = (await jobsRepository.load()).jobs.find(j => j.state === "NEVER_RAN");
+  assert.deepEqual(never, {name: "trial-expiry-check", schedule: "cron(0 9 L * ? *)", state: "NEVER_RAN", lastRun: null, lastSuccessAt: null, runs24h: 0, failures24h: 0});
+});
+
+test("jobs: no jobs is an empty list; no runs is an empty page", async () => {
+  useFixtureApi({empty: true});
+  assert.deepEqual(await jobsRepository.load(), {source: "api", jobs: []});
+  assert.deepEqual(await jobsRepository.runs({jobName: "", status: ""}, null), {items: [], nextCursor: null});
+});
+
+test("job runs: pages of 25, and only the filters the viewer set reach the API", async () => {
+  const api = useFixtureApi();
+  const first = await jobsRepository.runs({jobName: "", status: ""}, null);
+  assert.deepEqual(api.calls[0].variables, {page: {limit: 25}}, "with nothing chosen, no filter is sent at all");
+  assert.deepEqual([first.items.length, first.items[0].id, first.nextCursor !== null], [25, "jr-01", true]);
+  assert.deepEqual(first.items.map(r => r.startedAt), first.items.map(r => r.startedAt).sort().reverse(), "newest first, as the API sends them");
+  const second = await jobsRepository.runs({jobName: "", status: ""}, first.nextCursor);
+  const third = await jobsRepository.runs({jobName: "", status: ""}, second.nextCursor);
+  assert.deepEqual([second.items.length, third.items.length, third.nextCursor], [25, 10, null]);
+  const failed = await jobsRepository.runs({jobName: "outbox-dispatcher", status: "FAILED"}, null);
+  assert.deepEqual(api.calls[3].variables, {filter: {jobName: "outbox-dispatcher", status: "FAILED"}, page: {limit: 25}});
+  assert.equal(failed.items.length, 7);
+  assert.ok(failed.items.every(r => r.job === "outbox-dispatcher" && r.status === "FAILED" && r.error));
+  assert.equal((await jobsRepository.runs({jobName: "", status: "FAILED"}, null)).items.length, 8);
+  assert.deepEqual(api.calls[4].variables.filter, {status: "FAILED"});
+  assert.deepEqual(await jobsRepository.runs({jobName: "trial-expiry-check", status: ""}, null), {items: [], nextCursor: null});
+});
+
+test("security events: the page starts from the organizations; the summary is the API's counts", async () => {
+  const api = useFixtureApi();
+  const page = await securityEventsRepository.load();
+  assert.equal(page.source, "api");
+  assert.equal(page.orgs.length, 3);
+  for (const key of ["EVENTS", "BY_ORG", "THRESHOLDS", "SE_KPIS"]) assert.equal(key in page, false, key);
+  const summary = await securityEventsRepository.summary(FIXTURE_ORG.id);
+  assert.deepEqual(api.calls[1].variables, {id: FIXTURE_ORG.id});
+  assert.deepEqual(summary, {
+    organizationId: FIXTURE_ORG.id, last24h: 14, warnings24h: 9,
+    byType: [{type: "CLINIC_ACCESS_DENIED", count: 5}, {type: "PERMISSION_DENIED", count: 4}, {type: "NEW_DEVICE", count: 3}, {type: "ACCOUNT_INACTIVE", count: 1}, {type: "ROLE_CHANGED", count: 1}],
+  });
+  assert.deepEqual(await securityEventsRepository.summary(page.orgs[1].id), {organizationId: page.orgs[1].id, last24h: 0, warnings24h: 0, byType: []});
+});
+
+test("security events: paged, with the type, severity and time range the viewer chose", async () => {
+  const api = useFixtureApi();
+  const first = await securityEventsRepository.events(toEventFilter(FIXTURE_ORG.id, EMPTY_EVENT_FILTER), null);
+  assert.deepEqual(api.calls[0].variables, {filter: {organizationId: FIXTURE_ORG.id}, page: {limit: 25}});
+  assert.deepEqual(first.items[0], {id: "se-00", occurredAt: "2026-12-10T09:12:00.000Z", type: "ROLE_CHANGED", severity: "WARN", user: "Arjun Nambiar", clinic: "Lakeside Indiranagar", summary: "Role changed from MANAGER to CLINIC_ADMIN."});
+  assert.deepEqual([first.items[1].user, first.items[1].clinic], ["", ""]);
+  const rest = await securityEventsRepository.events(toEventFilter(FIXTURE_ORG.id, EMPTY_EVENT_FILTER), first.nextCursor);
+  assert.deepEqual([first.items.length, rest.items.length, rest.nextCursor], [25, 15, null]);
+  const errors = await securityEventsRepository.events(toEventFilter(FIXTURE_ORG.id, {...EMPTY_EVENT_FILTER, severity: "ERROR"}), null);
+  assert.deepEqual(api.calls[2].variables.filter, {organizationId: FIXTURE_ORG.id, severity: "ERROR"});
+  assert.equal(errors.items.length, 11);
+  const typed = await securityEventsRepository.events(toEventFilter(FIXTURE_ORG.id, {...EMPTY_EVENT_FILTER, eventType: " ROLE_CHANGED "}), null);
+  assert.deepEqual(api.calls[3].variables.filter, {organizationId: FIXTURE_ORG.id, eventType: "ROLE_CHANGED"});
+  assert.deepEqual(typed.items.map(e => e.id), ["se-00"]);
+  const ranged = await securityEventsRepository.events({organizationId: FIXTURE_ORG.id, eventType: "", severity: "", from: "2026-12-10T00:00:00.000Z", to: "2026-12-10T23:59:59.999Z"}, null);
+  assert.deepEqual(api.calls[4].variables.filter, {organizationId: FIXTURE_ORG.id, from: "2026-12-10T00:00:00.000Z", to: "2026-12-10T23:59:59.999Z"});
+  assert.equal(ranged.items.length, 9);
+  assert.deepEqual(await securityEventsRepository.events({organizationId: FIXTURE_ORG.id, eventType: "NOTHING_LIKE_THIS"}, null), {items: [], nextCursor: null});
+});
+
+test("security events: an organization with none answers an empty page, not an error", async () => {
+  useFixtureApi();
+  const other = (await securityEventsRepository.load()).orgs[2].id;
+  assert.deepEqual(await securityEventsRepository.events(toEventFilter(other, EMPTY_EVENT_FILTER), null), {items: [], nextCursor: null});
+  useFixtureApi({empty: true});
+  assert.deepEqual(await securityEventsRepository.load(), {source: "api", orgs: []});
+});
+
+test("an organization the API does not know is refused with NOT_FOUND, for every per-organization read", async () => {
+  useFixtureApi();
+  const missing = "00000000-0000-4000-8000-000000000000";
+  for (const load of [() => syncRepository.summary(missing), () => syncRepository.devices(missing, EMPTY_DEVICE_FILTER, null), () => syncRepository.failures(missing, null), () => securityEventsRepository.summary(missing), () => securityEventsRepository.events({organizationId: missing}, null)]) {
+    await assert.rejects(load(), e => e.kind === "api" && e.code === "NOT_FOUND");
+  }
 });

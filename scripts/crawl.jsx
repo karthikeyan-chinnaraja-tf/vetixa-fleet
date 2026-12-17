@@ -1,9 +1,11 @@
 // Mounts every route in a DOM and clicks every button once. Catches errors in branches a static render never reaches.
-// Four passes:
+// Six passes:
 //   sample    every route, with no backend and no config.json: the design prototype
 //   api       every route against a fake admin API that answers from SDL-shaped fixtures (test/fixtures)
-//   empty     the wired routes against an API with no organizations and no release feed
+//   empty     the wired routes against an API with no organizations, no jobs, and no release feed or queues to read
 //   error     the wired routes while the API answers every query with an error, then while it is unreachable
+//   partial   one query fails while the rest answer: the failed part says so and the rest of the page stays
+//   more      a "Load more" that fails keeps the rows already shown
 // and a last pass over the screens shown before the app: sign-in, no access, API unreachable, bad config.
 import "./dom-setup.js";
 import {readFileSync} from "node:fs";
@@ -16,9 +18,11 @@ import {createFixtureApi, LOCAL_CONFIG} from "../test/support/fixtureApi.js";
 import {FIXTURE_ORG} from "../test/fixtures/fleetFixtures.js";
 
 const SDL = readFileSync("test/fixtures/fleet.schema.gql", "utf8");
-const WIRED = ["organizations", "audit", "reference-data", "app-releases", "console-settings"];
+const WIRED = ["overview", "organizations", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings"];
 const ORG_ROUTES = orgRouteNames(FIXTURE_ORG.slug);
-const API_ROUTES = [...ROUTE_NAMES.filter(n => !n.startsWith("org-")), ...ORG_ROUTES];
+// An organization that is still being set up: no clinics, no devices, nothing reported.
+const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync"];
+const API_ROUTES = [...ROUTE_NAMES.filter(n => !n.startsWith("org-")), ...ORG_ROUTES, ...NEW_ORG_ROUTES];
 const WIRED_ROUTES = [...WIRED, ...ORG_ROUTES];
 const isWired = name => WIRED.includes(name) || name.startsWith("org-");
 
@@ -77,6 +81,24 @@ function loaded(needle) {
     if (needle && when === "after loading" && !text(host).includes(needle)) throw new Error(`does not show "${needle}" ${when}`);
   };
 }
+// A page that has data and none of the design's sample text.
+function shows(needle, never = []) {
+  const base = loaded(needle);
+  return (host, when) => {
+    base(host, when);
+    for (const sample of never) if (text(host).includes(sample)) throw new Error(`shows sample text "${sample}" ${when}`);
+  };
+}
+// A page where one part failed: that part says so, and what the other queries returned is still there.
+// On an organization's page the clicks move to its other tabs, so there the error is only expected on arrival.
+function partly(errorNeedle, kept, staysOnPage = true) {
+  return (host, when) => {
+    if (stillLoading(host)) throw new Error(`still loading ${when}`);
+    if ((staysOnPage || when === "after loading") && !alerts(host).some(a => a.includes(errorNeedle))) throw new Error(`does not show the error "${errorNeedle}" ${when}`);
+    if (when === "after loading" && !text(host).includes(kept)) throw new Error(`lost "${kept}" when another part failed`);
+    if (!host.querySelector("nav")) throw new Error(`lost its shell ${when}`);
+  };
+}
 // A page whose data failed: it says so, with the API's message, and still has its shell.
 function failed(needle) {
   return (host, when) => {
@@ -88,14 +110,67 @@ function failed(needle) {
 
 // What each wired route must show from the fixtures, to prove the data reached the page.
 const SHOWS = {
+  "overview": "Counted 10 Dec 2026",
   "organizations": "Lakeside Veterinary Group",
+  "sync": "Reception PC",
+  "jobs": "Every day at 00:30 UTC",
+  "security-events": "Role changed from MANAGER to CLINIC_ADMIN.",
   "audit": "Clinic audit log",
   "reference-data": "Clinical codes",
   "app-releases": "5.2.1",
   "console-settings": "Local Fleet Engineer",
   [ORG_ROUTES[0]]: "org_lakeside",
+  "org-northgate": "org_north_gate",
+  "org-northgate-sync": "No device in this organization has reported yet.",
 };
-const orgTabShows = name => (name.endsWith("-clinics") ? "Lakeside Exotics Kochi" : name.endsWith("-audit") ? "Audit log" : "Lakeside Veterinary Group");
+const orgTabShows = name => (name.endsWith("-clinics") ? "Lakeside Exotics Kochi" : name.endsWith("-audit") ? "Audit log" : name.endsWith("-sync") ? "ROW_VERSION_STALE" : "Lakeside Veterinary Group");
+// Text that must never reach a page that reads the API: the sample numbers of the design.
+const SAMPLE_ONLY = {
+  "overview": ["Service health", "Data-quality checks", "Recent ops activity", "Harborview Pet Care", "p95"],
+  "sync": ["Server pipeline", "Why pushes were rejected", "Heartbeat contract", "Harborview"],
+  "jobs": ["dunning-reminders", "Next up", "What every job must do"],
+  "security-events": ["Failed sign-ins by org", "Thresholds", "What Fleet can do to a user", "Lockouts 24h", "Dubai"],
+};
+
+// Loads a page, makes one query fail, clicks the first "Load more" whose list that query feeds, and checks that
+// the rows already shown are still there beside the error.
+async function loadMoreFails(api, name, field, kept) {
+  errors.length = 0;
+  const label = `more ${name} without ${field}`;
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const problems = [];
+  try {
+    React.act(() => { root.render(<App initialRoute={name}/>); });
+    await settle();
+    const rowsBefore = text(host).length;
+    if (!text(host).includes(kept)) problems.push(`does not show "${kept}" before loading more`);
+    api.options.failOnly = [field];
+    const before = api.calls.length;
+    for (const button of [...host.querySelectorAll("button")].filter(b => b.textContent.trim() === "Load more")) {
+      React.act(() => { button.dispatchEvent(new window.MouseEvent("click", {bubbles: true})); });
+      await settle();
+    }
+    if (api.calls.length === before) problems.push("found no Load more to click");
+    if (!alerts(host).some(a => a.includes(`Could not load more: The fixture API was told to fail ${field}`))) problems.push("does not say that loading more failed");
+    if (!text(host).includes(kept)) problems.push(`lost "${kept}" after a failed load more`);
+    if (text(host).length < rowsBefore) problems.push("shows less than before the failed load more");
+    api.options.failOnly = null;
+    const retry = [...host.querySelectorAll("button")].filter(b => b.textContent.trim() === "Load more");
+    for (const button of retry) { React.act(() => { button.dispatchEvent(new window.MouseEvent("click", {bubbles: true})); }); await settle(); }
+    if (alerts(host).length) problems.push("still shows the error after loading more worked: " + alerts(host)[0].slice(0, 120));
+  } catch (e) {
+    problems.push("THROWN " + (e && e.message));
+  }
+  api.options.failOnly = null;
+  try { React.act(() => { root.unmount(); }); await settle(); } catch (e) { problems.push("THROWN on unmount " + (e && e.message)); }
+  host.remove();
+  problems.push(...errors);
+  if (problems.length) { origError("FAIL", label, "\n   " + [...new Set(problems)].slice(0, 4).join("\n   ")); return false; }
+  console.log("ok  ", label.padEnd(34));
+  return true;
+}
 
 async function main() {
   let failures = 0;
@@ -115,7 +190,7 @@ async function main() {
   let api = await startApi({});
   for (const name of API_ROUTES) {
     const calls = api.calls.length;
-    await run("api " + name, <App initialRoute={name}/>, isWired(name) ? loaded(SHOWS[name] || orgTabShows(name)) : (host, when) => {
+    await run("api " + name, <App initialRoute={name}/>, isWired(name) ? shows(SHOWS[name] || orgTabShows(name), SAMPLE_ONLY[name]) : (host, when) => {
       if (!text(host).includes("not connected to the admin API yet") && !text(host).includes("Deferred screen")) throw new Error(`is not marked as sample data ${when}`);
     });
     if (!isWired(name) && api.calls.length !== calls) { failures++; origError("FAIL", name, "an unwired page called the API"); }
@@ -123,10 +198,16 @@ async function main() {
   if (!api.calls.every(c => c.headers["x-local-fleet-sub"] === LOCAL_CONFIG.auth.localSub)) { failures++; origError("FAIL: a request went out without the local sign-in header"); }
   if (!api.calls.some(c => /savePreferences/.test(c.query))) { failures++; origError("FAIL: clicking a preference did not call savePreferences"); }
 
-  console.log("\n— api mode, empty: no organizations, no release feed —");
+  console.log("\n— api mode, empty: no organizations, no jobs, no release feed, queues not readable —");
   api = await startApi({empty: true});
-  const EMPTY_SHOWS = {"organizations": "There are no organizations yet", "app-releases": "The release bucket is not readable", "reference-data": "There are no organizations yet", "audit": "Nobody is on the team yet", "console-settings": "Nobody is on the team yet"};
-  for (const name of WIRED) await run("empty " + name, <App initialRoute={name}/>, loaded(EMPTY_SHOWS[name]));
+  const EMPTY_SHOWS = {
+    "overview": "The queues could not be read, so the number of dead-letter messages is unknown.",
+    "organizations": "There are no organizations yet", "app-releases": "The release bucket is not readable", "reference-data": "There are no organizations yet",
+    "sync": "The local API has no queues to read.", "jobs": "The admin API reports no scheduled jobs.", "security-events": "There are no organizations yet",
+    "audit": "Nobody is on the team yet", "console-settings": "Nobody is on the team yet",
+  };
+  for (const name of WIRED) await run("empty " + name, <App initialRoute={name}/>, shows(EMPTY_SHOWS[name], SAMPLE_ONLY[name]));
+  await run("empty app-releases versions", <App initialRoute="app-releases"/>, loaded("No device has reported a version yet."));
 
   console.log("\n— api mode, failing: the API answers with an error, then is unreachable —");
   api = await startApi({});
@@ -135,11 +216,37 @@ async function main() {
   api.options.fail = "network";
   for (const name of WIRED_ROUTES) await run("offline " + name, <App initialRoute={name}/>, failed("Fleet could not reach the admin API"));
 
+  console.log("\n— api mode, partly failing: one query fails, the rest of the page stays —");
+  api = await startApi({});
+  const PARTIAL = [
+    ["sync", ["syncSummary"], "Reception PC"], ["sync", ["devices"], "Changes a device gave up on"], ["sync", ["syncFailures"], "Reception PC"], ["sync", ["queues"], "Reception PC"],
+    ["sync", ["organization"], "Reception PC"],
+    [`org-${FIXTURE_ORG.slug}-sync`, ["syncSummary"], "Reception PC"], [`org-${FIXTURE_ORG.slug}-sync`, ["devices"], "ROW_VERSION_STALE"], [`org-${FIXTURE_ORG.slug}-sync`, ["syncFailures"], "Reception PC"],
+    ["jobs", ["jobRuns"], "reminder-due-scan"],
+    ["security-events", ["securitySummary"], "Role changed from MANAGER to CLINIC_ADMIN."], ["security-events", ["securityEvents"], "Events in 24 hours"],
+    ["app-releases", ["overview"], "5.2.1"], ["app-releases", ["appReleases"], "The fixture API was told to fail appReleases"],
+  ];
+  for (const [name, failOnly, kept] of PARTIAL) {
+    api.options.failOnly = failOnly;
+    await run(`partial ${name} without ${failOnly.join(", ")}`, <App initialRoute={name}/>, partly(`The fixture API was told to fail ${failOnly[0]}`, kept, !name.startsWith("org-")));
+  }
+  api.options.failOnly = null;
+
+  console.log("\n— api mode: a failed Load more keeps the rows already shown —");
+  for (const [name, field, kept] of [["sync", "devices", "Reception PC"], ["jobs", "jobRuns", "jr-first"], ["security-events", "securityEvents", "Role changed from MANAGER to CLINIC_ADMIN."], [`org-${FIXTURE_ORG.slug}-sync`, "syncFailures", "ROW_VERSION_STALE"]]) {
+    if (!(await loadMoreFails(api, name, field, kept === "jr-first" ? "QueryCanceled" : kept))) failures++;
+  }
+
   console.log("\n— before the app: sign-in, no access, unreachable, bad config —");
-  const gate = async (label, options, needle) => {
+  const gate = async (label, options, needle, onArrival) => {
+    // No address in the bar, as on a first visit.
+    window.location.hash = "";
     const fx = createFixtureApi(SDL, options);
     await React.act(async () => { await startSession(browserEnv(fx.fetch)); });
-    await run(label, <Root/>, host => { if (!text(host).includes(needle)) throw new Error(`does not show "${needle}"`); });
+    await run(label, <Root/>, (host, when) => {
+      if (!text(host).includes(needle)) throw new Error(`does not show "${needle}" ${when}`);
+      if (onArrival && when === "after loading" && !text(host).includes(onArrival)) throw new Error(`does not show "${onArrival}" ${when}`);
+    });
   };
   const COGNITO = {...LOCAL_CONFIG, stage: "prod", auth: {mode: "cognito", domain: "https://fleet.auth.fixture.test", clientId: "client-1", redirectUri: "https://fleet.fixture.test/"}};
   await gate("gate no config.json", {config: null}, "Sample data");
@@ -149,7 +256,9 @@ async function main() {
   await gate("gate bad config", {config: {stage: "prod", apiUrl: "https://api.fixture.test/graphql", auth: {mode: "local"}}}, "Fleet is not set up correctly");
   await gate("gate signed out", {config: COGNITO}, "Sign in to Fleet");
   if (!visited.some(u => u.startsWith("https://fleet.auth.fixture.test/oauth2/authorize?") && u.includes("code_challenge_method=S256"))) { failures++; origError("FAIL: the Sign in button did not go to the hosted sign-in with PKCE"); }
-  await gate("gate ready", {}, "Lakeside Veterinary Group");
+  // With no address, api mode opens on Fleet overview, read from the admin API. Its filters can hide a row, so the
+  // organization's name is only expected on arrival.
+  await gate("gate ready", {}, "Every organization, as the admin API last counted it", "Lakeside Veterinary Group");
 
   return failures;
 }

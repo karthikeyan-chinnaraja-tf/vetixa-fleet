@@ -109,7 +109,138 @@ const appReleases = {
 };
 const unavailableReleases = {available: false, unavailableReason: "The release bucket is not readable from the local API.", channels: []};
 
+// ---- Phase 2: what devices report, server queues, scheduled jobs and security events ----
+const CLINIC_NAMES = {"c-a1": "Lakeside Indiranagar", "c-a2": "Lakeside Whitefield", "c-a3": "Lakeside Exotics Kochi"};
+const DEVICE_STATES = ["HEALTHY", "HEALTHY", "BEHIND", "HEALTHY", "SILENT", "HEALTHY", "FAILING", "HEALTHY"];
+const DEVICE_VERSIONS = [["windows", "5.2.1"], ["windows", "5.2.1"], ["windows", "5.1.4"], ["android", "5.2.0"], ["windows", "5.2.1"]];
+
+// 32 devices for the first organization. The first is in trouble and the second has every optional field empty.
+const devices = [
+  {id: "dev-00", deviceName: "Reception PC", platform: "windows", osVersion: "Windows 11", appVersion: "5.2.1", userName: "Arjun Nambiar", clinicId: "c-a1", clinicName: "Lakeside Indiranagar", state: "FAILING", pendingChanges: 41, failedChanges: 3, lastPullAt: "2026-12-10T09:38:00.000Z", lastPushAt: "2026-12-10T06:02:00.000Z", lastErrorCode: "ROW_VERSION_STALE", lastErrorAt: "2026-12-10T09:38:00.000Z", firstSeenAt: "2025-03-20T05:00:00.000Z", lastSeenAt: "2026-12-10T09:40:00.000Z"},
+  {id: "dev-01", deviceName: null, platform: "android", osVersion: null, appVersion: "5.0.9", userName: null, clinicId: null, clinicName: null, state: "SILENT", pendingChanges: 0, failedChanges: 0, lastPullAt: null, lastPushAt: null, lastErrorCode: null, lastErrorAt: null, firstSeenAt: "2026-11-02T05:00:00.000Z", lastSeenAt: "2026-12-04T05:00:00.000Z"},
+  ...Array.from({length: 30}, (_, n) => {
+    const i = n + 2;
+    const state = DEVICE_STATES[i % DEVICE_STATES.length];
+    const [platform, appVersion] = DEVICE_VERSIONS[i % DEVICE_VERSIONS.length];
+    const clinicId = ["c-a1", "c-a2", "c-a3"][i % 3];
+    return {
+      id: `dev-${pad(i)}`, deviceName: `Consult room ${i}`, platform, osVersion: platform === "windows" ? "Windows 11" : "Android 15", appVersion,
+      userName: i % 4 ? "Dr. Meera Pillai" : null, clinicId, clinicName: CLINIC_NAMES[clinicId], state,
+      pendingChanges: state === "HEALTHY" ? 0 : 5 + i, failedChanges: state === "FAILING" ? 2 : 0,
+      lastPullAt: `2026-12-10T08:${pad(i)}:00.000Z`, lastPushAt: state === "SILENT" ? null : `2026-12-10T07:${pad(i)}:00.000Z`,
+      lastErrorCode: state === "FAILING" ? "VALIDATION_FAILED" : null, lastErrorAt: state === "FAILING" ? `2026-12-10T07:${pad(i)}:30.000Z` : null,
+      firstSeenAt: "2025-06-02T05:00:00.000Z", lastSeenAt: state === "SILENT" ? "2026-12-05T05:00:00.000Z" : `2026-12-10T09:${pad(i)}:00.000Z`,
+    };
+  }),
+];
+
+const countWhere = (rows, test) => rows.filter(test).length;
+const versionCounts = rows => {
+  const groups = new Map();
+  for (const d of rows) {
+    const key = `${d.platform}/${d.appVersion}`;
+    groups.set(key, {platform: d.platform, appVersion: d.appVersion, deviceCount: (groups.get(key) || {deviceCount: 0}).deviceCount + 1});
+  }
+  return [...groups.values()];
+};
+const summaryOf = (organizationId, rows) => ({
+  organizationId, deviceCount: rows.length,
+  healthyCount: countWhere(rows, d => d.state === "HEALTHY"), behindCount: countWhere(rows, d => d.state === "BEHIND"),
+  failingCount: countWhere(rows, d => d.state === "FAILING"), silentCount: countWhere(rows, d => d.state === "SILENT"),
+  pendingChanges: rows.reduce((a, d) => a + d.pendingChanges, 0), failedChanges: rows.reduce((a, d) => a + d.failedChanges, 0),
+  lastHeartbeatAt: rows.length ? rows.map(d => d.lastSeenAt).sort().pop() : null, versions: versionCounts(rows),
+});
+
+const FAILURE_KINDS = [["visit", "UPDATE", "ROW_VERSION_STALE"], ["prescription", "CREATE", "VALIDATION_FAILED"], ["appointment", "DELETE", "CLINIC_ACCESS_DENIED"]];
+// 30 changes devices gave up on, newest first. There is no record id and no value anywhere in a row.
+const syncFailures = [
+  {id: "sf-00", deviceId: "dev-00", deviceName: "Reception PC", clinicName: "Lakeside Indiranagar", userName: "Arjun Nambiar", entityType: "visit", operation: "UPDATE", errorCode: "ROW_VERSION_STALE", attempts: 8, firstFailedAt: "2026-12-10T06:02:00.000Z", lastFailedAt: "2026-12-10T09:38:00.000Z"},
+  {id: "sf-01", deviceId: "dev-08", deviceName: null, clinicName: null, userName: null, entityType: "invoice", operation: "CREATE", errorCode: "INTERNAL", attempts: 5, firstFailedAt: "2026-12-09T10:00:00.000Z", lastFailedAt: "2026-12-10T08:00:00.000Z"},
+  ...Array.from({length: 28}, (_, n) => {
+    const i = n + 2;
+    const [entityType, operation, errorCode] = FAILURE_KINDS[i % FAILURE_KINDS.length];
+    return {id: `sf-${pad(i)}`, deviceId: `dev-${pad(6 + (i % 3) * 8)}`, deviceName: `Consult room ${6 + (i % 3) * 8}`, clinicName: "Lakeside Whitefield", userName: "Dr. Meera Pillai", entityType, operation, errorCode, attempts: 3 + (i % 5), firstFailedAt: `2026-12-08T${pad(23 - Math.floor(n / 2))}:10:00.000Z`, lastFailedAt: `2026-12-09T${pad(23 - Math.floor(n / 2))}:${n % 2 ? "05" : "40"}:00.000Z`};
+  }),
+];
+
+const queues = {
+  available: true, unavailableReason: null, checkedAt: "2026-12-10T09:45:00.000Z",
+  queues: [
+    {name: "notification-jobs", waiting: 37, inFlight: 4, delayed: 1, deadLetter: 2},
+    {name: "reminder-due", waiting: 0, inFlight: 0, delayed: 0, deadLetter: 0},
+    {name: "file-processing", waiting: 3, inFlight: 1, delayed: 0, deadLetter: 0},
+  ],
+};
+const unavailableQueues = {available: false, unavailableReason: "The local API has no queues to read.", checkedAt: null, queues: []};
+
+const run = (id, jobName, status, startedAt, more = {}) => ({id, jobName, status, startedAt, finishedAt: null, durationMs: null, recordsProcessed: null, recordsFailed: null, errorMessage: null, ...more});
+const jobs = [
+  {name: "reminder-due-scan", schedule: "rate(15 minutes)", intervalSeconds: 900, state: "OK", lastRun: run("jr-00", "reminder-due-scan", "SUCCEEDED", "2026-12-10T09:30:00.000Z", {finishedAt: "2026-12-10T09:30:11.000Z", durationMs: 11000, recordsProcessed: 42, recordsFailed: 0}), lastSuccessAt: "2026-12-10T09:30:11.000Z", runsLast24h: 96, failuresLast24h: 0},
+  {name: "outbox-dispatcher", schedule: "rate(1 minute)", intervalSeconds: 60, state: "RUNNING", lastRun: run("jr-01", "outbox-dispatcher", "RUNNING", "2026-12-10T09:44:00.000Z"), lastSuccessAt: "2026-12-10T09:43:02.000Z", runsLast24h: 1440, failuresLast24h: 2},
+  {name: "nightly-schema-dump", schedule: "cron(30 0 * * ? *)", intervalSeconds: 86400, state: "FAILED", lastRun: run("jr-02", "nightly-schema-dump", "FAILED", "2026-12-10T00:30:00.000Z", {finishedAt: "2026-12-10T00:51:20.000Z", durationMs: 1280000, recordsProcessed: 39, recordsFailed: 1, errorMessage: "QueryCanceled: canceling statement due to statement timeout"}), lastSuccessAt: "2026-12-09T00:48:00.000Z", runsLast24h: 1, failuresLast24h: 1},
+  {name: "tombstone-purge", schedule: "cron(0 4 ? * SUN *)", intervalSeconds: 604800, state: "LATE", lastRun: run("jr-03", "tombstone-purge", "SUCCEEDED", "2026-11-22T04:00:00.000Z", {finishedAt: "2026-11-22T04:00:00.850Z", durationMs: 850, recordsProcessed: 0, recordsFailed: 0}), lastSuccessAt: "2026-11-22T04:00:00.850Z", runsLast24h: 0, failuresLast24h: 0},
+  {name: "usage-rollup", schedule: "rate(1 hour)", intervalSeconds: 3600, state: "STUCK", lastRun: run("jr-04", "usage-rollup", "RUNNING", "2026-12-10T03:00:00.000Z"), lastSuccessAt: "2026-12-10T02:02:30.000Z", runsLast24h: 18, failuresLast24h: 0},
+  {name: "trial-expiry-check", schedule: "cron(0 9 L * ? *)", intervalSeconds: null, state: "NEVER_RAN", lastRun: null, lastSuccessAt: null, runsLast24h: 0, failuresLast24h: 0},
+];
+
+// 60 runs, newest first: the last run of each job among older ones.
+const byStartDesc = (a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0);
+const jobRuns = [
+  ...jobs.filter(j => j.lastRun).map(j => j.lastRun),
+  ...Array.from({length: 55}, (_, n) => {
+    const failedRun = n % 9 === 0;
+    const jobName = failedRun ? "outbox-dispatcher" : ["reminder-due-scan", "outbox-dispatcher", "usage-rollup"][n % 3];
+    const startedAt = `2026-12-09T${pad(23 - Math.floor(n / 3))}:${pad(59 - (n % 3) * 15)}:00.000Z`;
+    return run(`jr-${pad(n + 5)}`, jobName, failedRun ? "FAILED" : "SUCCEEDED", startedAt, {
+      finishedAt: startedAt.replace(":00.000Z", ":09.000Z"), durationMs: 9000, recordsProcessed: n % 4 ? 12 + n : null, recordsFailed: failedRun ? 1 : 0,
+      errorMessage: failedRun ? "ConnectionError: could not connect to the event bus" : null,
+    });
+  }),
+].sort(byStartDesc);
+
+const SECURITY_KINDS = [
+  ["CLINIC_ACCESS_DENIED", "WARN", "A request for a clinic this user is not a member of was refused."],
+  ["PERMISSION_DENIED", "WARN", "A request this user's role does not allow was refused."],
+  ["NEW_DEVICE", "INFO", "First sign-in on a device not seen before."],
+  ["ACCOUNT_INACTIVE", "ERROR", "A request from an inactive account was refused."],
+];
+const securityEvents = [
+  {id: "se-00", occurredAt: "2026-12-10T09:12:00.000Z", eventType: "ROLE_CHANGED", severity: "WARN", userName: "Arjun Nambiar", clinicId: "c-a1", clinicName: "Lakeside Indiranagar", summary: "Role changed from MANAGER to CLINIC_ADMIN."},
+  {id: "se-01", occurredAt: "2026-12-10T08:47:00.000Z", eventType: "ACCOUNT_INACTIVE", severity: "ERROR", userName: null, clinicId: null, clinicName: null, summary: "A request from an inactive account was refused."},
+  ...Array.from({length: 38}, (_, n) => {
+    const i = n + 2;
+    const [eventType, severity, summary] = SECURITY_KINDS[i % SECURITY_KINDS.length];
+    return {id: `se-${pad(i)}`, occurredAt: new Date(Date.UTC(2026, 11, 10, 8, 0) - i * 55 * 60000).toISOString(), eventType, severity, userName: i % 5 ? "Dr. Meera Pillai" : null, clinicId: i % 2 ? "c-a2" : "c-a1", clinicName: i % 2 ? "Lakeside Whitefield" : "Lakeside Indiranagar", summary};
+  }),
+];
+const securitySummary = {
+  organizationId: ORG_A, last24h: 14, warningsLast24h: 9,
+  byType: [{eventType: "CLINIC_ACCESS_DENIED", count: 5}, {eventType: "PERMISSION_DENIED", count: 4}, {eventType: "NEW_DEVICE", count: 3}, {eventType: "ACCOUNT_INACTIVE", count: 1}, {eventType: "ROLE_CHANGED", count: 1}],
+};
+
+const summaryA = summaryOf(ORG_A, devices);
+const overview = {
+  generatedAt: "2026-12-10T09:46:00.000Z",
+  organizationCount: 3, clinicCount: 5, staffCount: 43,
+  deviceCount: summaryA.deviceCount, failingDeviceCount: summaryA.failingCount, silentDeviceCount: summaryA.silentCount,
+  pendingChanges: summaryA.pendingChanges, failedChanges: summaryA.failedChanges,
+  jobCount: jobs.length, unhealthyJobCount: 4, securityWarningsLast24h: 9, deadLetterMessages: 2,
+  versions: summaryA.versions,
+  organizations: [
+    {id: ORG_A, name: "Lakeside Veterinary Group", code: "lakeside", clinicCount: 4, staffCount: 37, deviceCount: summaryA.deviceCount, failingDeviceCount: summaryA.failingCount, silentDeviceCount: summaryA.silentCount, pendingChanges: summaryA.pendingChanges, failedChanges: summaryA.failedChanges, securityWarningsLast24h: 9, lastActivityAt: "2026-12-10T09:41:07.000Z"},
+    {id: ORG_B, name: "North Gate Animal Hospital", code: "NORTH-GATE", clinicCount: 0, staffCount: 0, deviceCount: 0, failingDeviceCount: 0, silentDeviceCount: 0, pendingChanges: 0, failedChanges: 0, securityWarningsLast24h: 0, lastActivityAt: null},
+    {id: ORG_C, name: "Peepal Tree Pet Clinic", code: "peepal_tree", clinicCount: 1, staffCount: 6, deviceCount: 0, failingDeviceCount: 0, silentDeviceCount: 0, pendingChanges: 0, failedChanges: 0, securityWarningsLast24h: 0, lastActivityAt: "2026-10-02T12:00:00.000Z"},
+  ],
+};
+const emptyOverview = {
+  generatedAt: "2026-12-10T09:46:00.000Z", organizationCount: 0, clinicCount: 0, staffCount: 0, deviceCount: 0, failingDeviceCount: 0, silentDeviceCount: 0,
+  pendingChanges: 0, failedChanges: 0, jobCount: 0, unhealthyJobCount: 0, securityWarningsLast24h: 0, deadLetterMessages: null, versions: [], organizations: [],
+};
+
 // A fresh, mutable copy of everything, so one test cannot leak into the next.
+// What the API answers for an organization whose devices have reported nothing.
+export const summaryFor = (organizationId, rows = []) => summaryOf(organizationId, rows);
+
 export function makeFixtures({empty = false} = {}) {
   return JSON.parse(JSON.stringify({
     me: {id: "t-1", email: "engineer@fleet.test", displayName: "Local Fleet Engineer", role: "ENGINEER", stage: "dev", preferences: JSON.stringify({rows: "100", futureKey: "kept"})},
@@ -122,5 +253,13 @@ export function makeFixtures({empty = false} = {}) {
     referenceData: {[ORG_A]: referenceData},
     emptyReferenceData,
     appReleases: empty ? unavailableReleases : appReleases,
+    overview: empty ? emptyOverview : overview,
+    devices: {[ORG_A]: devices},
+    syncFailures: {[ORG_A]: syncFailures},
+    queues: empty ? unavailableQueues : queues,
+    jobs: empty ? [] : jobs,
+    jobRuns: empty ? [] : jobRuns,
+    securitySummary: {[ORG_A]: securitySummary},
+    securityEvents: {[ORG_A]: securityEvents},
   }));
 }
