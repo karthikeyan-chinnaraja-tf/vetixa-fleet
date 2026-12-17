@@ -17,6 +17,7 @@ import {reasonProblem, actionProblem, needsFreshSignIn, MIN_REASON} from "../src
 import {resolveFlag, rolloutWords, flagKind, flagKeyProblem, descriptionProblem, settingFor, settingValueProblem, withUnit} from "../src/shared/domain/controls.js";
 import {audienceWords, statusChips, filterAnnouncements, announcementKpis, liveStatus, STAFF_ROLES, fromLocalInput, toLocalInput, formProblems as announcementProblems, EMPTY_ANNOUNCEMENT, toAnnouncementInput, publishProblem, canWithdraw, toForm} from "../src/features/announcements/domain/announcements.rules.js";
 import {requestChips, filterRequests, requestKpis, dueWords, nextStatuses, isClosed, contactProblem, emptyRequest, requestProblems, toDataRequestInput, today} from "../src/features/data-requests/domain/data-requests.rules.js";
+import {minuteChoices, supportOrgChoices, recordIdProblem, sessionState, minutesLeft, isMine} from "../src/features/audit/domain/audit.rules.js";
 import {liveFlagState, liveFlagChips, filterFlags, liveFlagKpis, flagChange, toFlagInput, overrideChoices} from "../src/features/flags/domain/flags.rules.js";
 import {orgStatus, operationStatus, approvalStatus, approvalAction, ringLabel} from "../src/shared/domain/tenancy.js";
 import {rolloutLabel, sizeLabel, shortHash, channelLabel, versionTag} from "../src/features/app-releases/domain/app-releases.rules.js";
@@ -669,4 +670,18 @@ test("data requests: the form keeps contact details out, checks the dates, and s
   assert.equal(input.note, "Came by phone");
   assert.equal("note" in toDataRequestInput({...good, note: "  "}), false);
   assert.match(today(new Date(2026, 0, 5)), /^2026-01-05$/);
+});
+
+test("support sessions: lengths up to the setting, organizations with data, record ids, and the state in words", () => {
+  assert.deepEqual(minuteChoices(60), [15, 30, 60]);
+  assert.deepEqual(minuteChoices(240), [15, 30, 60, 90, 120, 180, 240]);
+  assert.deepEqual(minuteChoices(45), [15, 30, 45], "the setting itself is always offered");
+  assert.deepEqual(minuteChoices(null), [15, 30, 60], "unknown: the built-in default");
+  assert.deepEqual(supportOrgChoices([{id: "a", schemaReady: true, status: "LIVE"}, {id: "b", schemaReady: false, status: "PROVISIONING"}, {id: "c", schemaReady: true, status: "DELETED"}, {id: "d", schemaReady: true, status: "SUSPENDED"}]).map(o => o.id), ["a", "d"]);
+  assert.equal(recordIdProblem(" 0c7e5a1b-2d3f-4a5b-8c6d-7e8f9a0b1c2d "), null);
+  assert.match(recordIdProblem("4f2a"), /looks like/);
+  assert.deepEqual([{active: true}, {active: false, closedAt: "x"}, {active: false, closedAt: null}].map(s => sessionState(s).label), ["Active", "Closed", "Ended by itself"]);
+  const now = Date.parse("2026-12-17T10:00:00Z");
+  assert.deepEqual(["2026-12-17T10:14:10Z", "2026-12-17T11:30:00Z", "2026-12-17T09:00:00Z"].map(iso => minutesLeft(iso, now)), ["15 min left", "1 hr 30 min left", "ending now"]);
+  assert.ok(isMine({staff: "a@x"}, "a@x") && !isMine({staff: "a@x"}, "b@x") && !isMine({staff: "a@x"}, null));
 });

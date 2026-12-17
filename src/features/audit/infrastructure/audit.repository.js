@@ -5,6 +5,8 @@ import {loadAuditEvents, loadDataAccessEvents} from "../../../shared/infrastruct
 import {ORGANIZATION_CLINICS_QUERY, loadOrganizationClinics} from "../../../shared/infrastructure/organizationsDirectory.js";
 import {TEAM_FIELDS, mapTeamMember, SAMPLE_TEAM} from "../../../shared/infrastructure/fleetTeam.js";
 import {roleLabel} from "../../../shared/domain/fleetRoles.js";
+import {SESSION_FIELDS, mapSession, loadSupportSessions} from "../../../shared/infrastructure/supportSessions.js";
+import {loadSettings} from "../../../shared/infrastructure/fleetSettings.js";
 import {SAMPLE_ACTIVITY, SAMPLE_ORGS, SAMPLE_CLINICS, SAMPLE_SESSIONS} from "./audit.sample.js";
 
 export const DIRECTORY_QUERY = `query FleetAuditDirectory { organizations { id code name } team { ${TEAM_FIELDS} } }`;
@@ -12,6 +14,21 @@ export const CLINICS_QUERY = ORGANIZATION_CLINICS_QUERY;
 export const ACTIVITY_QUERY = `query FleetActivity($page: FleetPageInput) {
   activity(page: $page) { items { id occurredAt actorEmail actorRole action target organizationId reason success } nextCursor }
 }`;
+
+export const SUPPORT_ORGS_QUERY = "query FleetSupportOrganizations { organizations { id name status schemaReady } }";
+export const OPEN_SUPPORT_SESSION = `mutation FleetOpenSupportSession($organizationId: ID!, $reason: String!, $minutes: Int!) {
+  openSupportSession(organizationId: $organizationId, reason: $reason, minutes: $minutes) { ${SESSION_FIELDS} }
+}`;
+export const CLOSE_SUPPORT_SESSION = `mutation FleetCloseSupportSession($id: ID!) { closeSupportSession(id: $id) { ${SESSION_FIELDS} } }`;
+export const SUPPORT_LOOKUP = `mutation FleetSupportLookup($sessionId: ID!, $entity: FleetSupportEntity!, $id: ID!) {
+  supportLookup(sessionId: $sessionId, entity: $entity, id: $id) { entity id found fields { label value } changes { occurredAt action actorName changedFieldNames } }
+}`;
+
+export const mapSupportRecord = r => ({
+  entity: r.entity, id: r.id, found: r.found === true,
+  fields: r.fields.map(f => ({label: f.label, value: f.value == null ? null : f.value})),
+  changes: r.changes.map(c => ({at: c.occurredAt, action: c.action, actor: c.actorName || "", fields: [...c.changedFieldNames]})),
+});
 
 export const mapDirectory = (data, source = "api") => ({
   source,
@@ -40,6 +57,18 @@ export const auditRepository = {
       : (await adminApi.query(ACTIVITY_QUERY, {page: cursor ? {limit, cursor} : {limit}})).activity;
     return {items: page.items.map(mapActivity), nextCursor: page.nextCursor || null};
   },
-  // No API yet: sample rows in every mode.
+  // Sample mode only: the design's sessions.
   sampleSessions: () => SAMPLE_SESSIONS,
+  // Api mode: read-only, time-boxed support sessions, every organization unless one is given.
+  sessions: organizationId => loadSupportSessions(organizationId || null),
+  supportOrganizations: async () => (await adminApi.query(SUPPORT_ORGS_QUERY)).organizations.map(o => ({id: o.id, name: o.name, status: o.status, schemaReady: o.schemaReady !== false})),
+  // The longest session allowed, from the support.maxSessionMinutes setting.
+  maxSessionMinutes: async () => {
+    const setting = (await loadSettings()).find(s => s.key === "support.maxSessionMinutes");
+    return setting ? setting.value : null;
+  },
+  open: async (organizationId, reason, minutes) =>
+    mapSession((await adminApi.query(OPEN_SUPPORT_SESSION, {organizationId, reason: String(reason || "").trim(), minutes})).openSupportSession),
+  close: async id => mapSession((await adminApi.query(CLOSE_SUPPORT_SESSION, {id})).closeSupportSession),
+  lookup: async (sessionId, entity, id) => mapSupportRecord((await adminApi.query(SUPPORT_LOOKUP, {sessionId, entity, id: String(id || "").trim()})).supportLookup),
 };

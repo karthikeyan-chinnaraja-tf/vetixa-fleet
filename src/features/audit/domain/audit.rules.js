@@ -30,3 +30,30 @@ export function teamKpis(team) {
     {label: "Viewers", value: String(n("VIEWER")), sub: "read everything, change nothing", tone: "idle"},
   ];
 }
+
+// ---- Support sessions (api mode) ----
+export const SUPPORT_ENTITIES = [
+  {value: "CLIENT", label: "Client"}, {value: "PATIENT", label: "Patient"}, {value: "VISIT", label: "Visit"},
+  {value: "STAFF_USER", label: "Staff user"}, {value: "CLINIC", label: "Clinic"},
+];
+export const entityLabel = e => (SUPPORT_ENTITIES.find(x => x.value === e) || {label: String(e)}).label;
+
+export {sessionState, minutesLeft} from "../../../shared/domain/support.js";
+export const isMine = (s, email) => !!email && s.staff === email;
+
+// Lengths to offer, up to the support.maxSessionMinutes setting.
+export function minuteChoices(max) {
+  const top = Number.isInteger(max) && max > 0 ? max : 60;
+  const list = [15, 30, 60, 90, 120, 180, 240].filter(m => m <= top);
+  if (!list.includes(top)) list.push(top);
+  return list;
+}
+
+// Only an organization whose schema is built and that is not deleted has data to look at.
+export const supportOrgChoices = orgs => orgs.filter(o => o.schemaReady && o.status !== "DELETED");
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const recordIdProblem = id => (UUID.test(String(id || "").trim()) ? null : "A record id looks like 0c7e5a1b-2d3f-4a5b-8c6d-7e8f9a0b1c2d.");
+
+export const replaceSession = (list, s) => (list.some(x => x.id === s.id) ? list.map(x => (x.id === s.id ? s : x)) : [s, ...list]);
+export const countLookup = (list, sessionId) => list.map(s => (s.id === sessionId ? {...s, lookups: s.lookups + 1} : s));

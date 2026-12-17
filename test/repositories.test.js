@@ -946,3 +946,47 @@ test("data requests: Ops logs one and moves it on; closing is final; a Viewer ma
   useFixtureApi({role: "VIEWER"});
   assert.equal((await dataRequestsRepository.create(input).then(() => null, e => e)).code, "FORBIDDEN");
 });
+
+test("support sessions: newest first across organizations, or one organization's, with whether each is active", async () => {
+  const api = useFixtureApi();
+  const all = await auditRepository.sessions(null);
+  assert.deepEqual(all.map(s => [s.id, s.active]), [["ss-4", true], ["ss-3", true], ["ss-2", false], ["ss-1", false]]);
+  assert.deepEqual(all[2], {id: "ss-2", organizationId: ORG_A, organization: "Lakeside Veterinary Group", staff: "ops@fleet.test", reason: "A receptionist cannot see a client's patients",
+    openedAt: "2026-12-08T10:00:00.000Z", expiresAt: "2026-12-08T10:30:00.000Z", closedAt: "2026-12-08T10:20:00.000Z", active: false, lookups: 3});
+  assert.deepEqual(api.calls.at(-1).variables, {}, "no organization: every organization");
+  const one = await orgDetailRepository.supportSessions(ORG_A);
+  assert.deepEqual(one.map(s => s.id), ["ss-4", "ss-2"]);
+  assert.deepEqual(api.calls.at(-1).variables, {organizationId: ORG_A});
+  assert.deepEqual((await auditRepository.supportOrganizations()).map(o => [o.name, o.schemaReady, o.status]), [["Lakeside Veterinary Group", true, "LIVE"], ["North Gate Animal Hospital", false, "PROVISIONING"], ["Peepal Tree Pet Clinic", true, "SUSPENDED"]]);
+  assert.equal(await auditRepository.maxSessionMinutes(), 60);
+});
+
+test("support sessions: open with a reason within the longest allowed, look up a record, close; the API's refusals read plainly", async () => {
+  useFixtureApi({role: "OPS"});
+  const long = await auditRepository.open(ORG_A, "The owner says a reminder never went out", 90).then(() => null, e => e);
+  assert.deepEqual([long.code, long.message], ["VALIDATION_FAILED", "A support session lasts at most 60 minutes."]);
+  const unbuilt = await auditRepository.open("7a2e3d4c-5b6a-4f70-9b8c-0d1e2f3a4b5c", "Looking at the new organization", 15).then(() => null, e => e);
+  assert.equal(unbuilt.code, "CONFLICT");
+  const opened = await auditRepository.open(ORG_A, "  The owner says a reminder never went out  ", 15);
+  assert.deepEqual([opened.active, opened.staff, opened.reason, opened.lookups], [true, "engineer@fleet.test", "The owner says a reminder never went out", 0]);
+  assert.ok(Date.parse(opened.expiresAt) - Date.parse(opened.openedAt) <= 15 * 60000 + 1000);
+  const found = await auditRepository.lookup(opened.id, "CLIENT", " 0c7e5a1b-2d3f-4a5b-8c6d-7e8f9a0b1c2d ");
+  assert.equal(found.found, true);
+  assert.deepEqual(found.fields.slice(0, 3), [{label: "Name", value: "Anita Menon"}, {label: "Phone", value: "…4821"}, {label: "Email", value: "…l.in"}]);
+  assert.deepEqual(found.fields.at(-1), {label: "Deleted", value: null});
+  assert.deepEqual(found.changes[0], {at: "2026-12-09T11:10:00.000Z", action: "UPDATE", actor: "Arjun Nambiar", fields: ["phone", "preferred_channel"]});
+  assert.equal(found.changes[1].actor, "", "an unknown actor is empty, not invented");
+  const missing = await auditRepository.lookup(opened.id, "PATIENT", "0c7e5a1b-2d3f-4a5b-8c6d-7e8f9a0b1c2d");
+  assert.deepEqual([missing.found, missing.fields, missing.changes], [false, [], []]);
+  const others = await auditRepository.lookup("ss-3", "CLIENT", "0c7e5a1b-2d3f-4a5b-8c6d-7e8f9a0b1c2d").then(() => null, e => e);
+  assert.equal(actionProblem(others).title, "Only the person who opened this session can use it");
+  assert.equal(actionProblem(await auditRepository.close("ss-3").then(() => null, e => e)).title, "Only the person who opened this session can use it");
+  const ended = await auditRepository.lookup("ss-1", "CLIENT", "0c7e5a1b-2d3f-4a5b-8c6d-7e8f9a0b1c2d").then(() => null, e => e);
+  assert.equal(actionProblem(ended).title, "This support session has ended");
+  const closed = await auditRepository.close(opened.id);
+  assert.deepEqual([closed.active, !!closed.closedAt, closed.lookups], [false, true, 2]);
+  useFixtureApi({reauth: true});
+  assert.equal(actionProblem(await auditRepository.open(ORG_A, "The owner says a reminder never went out", 15).then(() => null, e => e)).title, "Sign in again to do this");
+  useFixtureApi({role: "VIEWER"});
+  assert.equal((await auditRepository.open(ORG_A, "The owner says a reminder never went out", 15).then(() => null, e => e)).code, "FORBIDDEN");
+});

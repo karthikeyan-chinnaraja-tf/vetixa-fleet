@@ -5,7 +5,7 @@ import {C, FONT_SANS, FI, Pill, OrgMark, Mono, btnLine, btnTerra, FleetShell, na
 import {formatDate} from "../../../shared/domain/time.js";
 import {useOrgDetail} from "../application/useOrgDetail.js";
 import {ORG_STATE} from "../domain/org-detail.rules.js";
-import {LiveOverview, ClinicsCard, OrgAuditCard} from "./OrgLiveTabs.jsx";
+import {LiveOverview, ClinicsCard, OrgAuditCard, OrgSupportCard} from "./OrgLiveTabs.jsx";
 import {OrgSyncTab} from "./OrgSyncTab.jsx";
 import {OrgSampleOverview} from "./OrgSampleOverview.jsx";
 import {SampleUsersCard, SampleAddClinic, DevicesSyncTab, OrgFlagsTab, OrgUsageTab, SampleOrgAccess} from "./OrgTabs.jsx";
@@ -97,11 +97,7 @@ function TabBody({detail, tab, orgKey}) {
     return (
       <React.Fragment>
         <OrgAuditCard detail={detail}/>
-        {sample ? <SampleOrgAccess/> : (
-          <LaterPhase icon="key" title="Support sessions" needs="support-session grants that write to this organization's data-access log.">
-            Read-only, time-boxed access to this organization, with a reason the owner can see. Its data-access log is on the <a href="#audit">Audit and access</a> page.
-          </LaterPhase>
-        )}
+        {sample ? <SampleOrgAccess/> : <OrgSupportCard detail={detail}/>}
       </React.Fragment>
     );
   }

@@ -20,6 +20,7 @@ export const useOrgSyncSummary = organizationId => useRemote(() => orgDetailRepo
 export const useOrgDevices = (organizationId, filter) => usePaged(cursor => orgDetailRepository.devices(organizationId, filter, cursor), [organizationId, JSON.stringify(filter)]);
 export const useOrgSyncFailures = organizationId => usePaged(cursor => orgDetailRepository.syncFailures(organizationId, cursor), [organizationId]);
 export const useOrgSettings = () => useRemote(() => orgDetailRepository.settings(), []);
+export const useOrgSupportSessions = organizationId => useRemote(() => orgDetailRepository.supportSessions(organizationId), [organizationId]);
 
 // The repository returns the raw subscription; which modules that gives the org is a domain rule.
 export function useOrgSample() {

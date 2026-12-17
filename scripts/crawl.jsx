@@ -148,6 +148,7 @@ const SAMPLE_ONLY = {
   "configuration": ["Consistency checks", "Trial length", "a.menon", "Point-in-time recovery window", "Data imports may run"],
   "announcements": ["Banner · email", "WhatsApp to owners", "Invoice format changes from January", "Ask users to acknowledge"],
   "data-requests": ["DR-0031", "Retention · Maple Vet Group", "Run the next step", "Audio for AI drafts"],
+  "audit": ["Arrives in a later phase", "Cedar & Paw", "last 7 days"],
 };
 
 // Loads a page, makes one query fail, clicks the first "Load more" whose list that query feeds, and checks that
@@ -546,6 +547,49 @@ const CHANGES = [
     must(!buttonsNamed(host, "Save the step").length, "a closed request can still be moved");
     must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
   }],
+  ["support: a Viewer reads every session and is told who may use one", {role: "VIEWER"}, "audit", async host => {
+    must(text(host).includes("Opening a support session needs the Ops or Engineer role."), "no role line");
+    must(text(host).includes("Checking the owner's patients before the export"), "the sessions are not listed");
+    await press(host, "Open", 1);
+    must(text(host).includes("Only ops@fleet.test, who opened it, can look up records in it or close it."), "does not say whose session it is");
+    must(!buttonsNamed(host, "Look up").length && !buttonsNamed(host, "Close the session").length, "a Viewer is offered a lookup or a close");
+  }],
+  ["support: an Engineer opens a session, looks up a client and closes it", {}, "audit", async (host, api) => {
+    must(text(host).includes("At most 60 minutes: the support.maxSessionMinutes setting on Configuration."), "does not say the longest session");
+    must([...host.querySelectorAll("#ss-open-minutes option")].map(o => o.value).join(",") === "15,30,60", "offers lengths past the setting");
+    await fill(host, "#ss-open-org", FIXTURE_ORG.id);
+    await fill(host, "#ss-open-minutes", "30");
+    await fill(host, "#ss-open-reason", "The owner says a reminder never went out");
+    await press(host, "Open for 30 minutes");
+    const sent = mutationsSent(api).find(c => /openSupportSession/.test(c.query));
+    must(sent && sent.variables.minutes === 30 && sent.variables.organizationId === FIXTURE_ORG.id, "did not send the session");
+    must(text(host).includes("Open into Lakeside Veterinary Group until"), "does not say it is open");
+    await press(host, "Open", 0);
+    const id = api.fixtures.supportSessions[0].id;
+    await fill(host, `#lk-${id}-id`, "not-an-id");
+    must(text(host).includes("A record id looks like") && buttonsNamed(host, "Look up")[0].disabled, "a malformed id can be looked up");
+    await fill(host, `#lk-${id}-id`, "0c7e5a1b-2d3f-4a5b-8c6d-7e8f9a0b1c2d");
+    await press(host, "Look up");
+    must(text(host).includes("Anita Menon") && text(host).includes("…4821") && text(host).includes("phone, preferred_channel"), "the record and its changes are not shown");
+    must(api.fixtures.supportSessions[0].lookupCount === 1, "the lookup was not made");
+    await fill(host, `#lk-${id}-id`, "11111111-2222-4333-8444-555555555555");
+    await press(host, "Look up");
+    must(text(host).includes("No client with id 11111111-2222-4333-8444-555555555555 in this organization."), "a missing record is not said");
+    await press(host, "Close the session");
+    must(api.fixtures.supportSessions[0].closedAt && text(host).includes("Closed. Nothing more can be looked up in it."), "the session was not closed");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["support: opening with an old sign-in reads sign in again", {reauth: true}, "audit", async host => {
+    await fill(host, "#ss-open-org", FIXTURE_ORG.id);
+    await fill(host, "#ss-open-reason", "The owner says a reminder never went out");
+    await press(host, "Open for 15 minutes");
+    must(alerts(host).some(a => a.includes("Sign in again to do this")), "does not ask to sign in again");
+  }],
+  ["support: the list filters by organization through the API", {}, "audit", async (host, api) => {
+    await fill(host, "#ss-org", "8b3f4e5d-6c7b-4081-ac9d-1e2f3a4b5c6d");
+    must(api.calls.some(c => /supportSessions/.test(c.query) && c.variables.organizationId === "8b3f4e5d-6c7b-4081-ac9d-1e2f3a4b5c6d"), "did not ask for one organization");
+    must(text(host).includes("Sync failures on the reception PC") && !text(host).includes("A receptionist cannot see a client's patients"), "shows another organization's sessions");
+  }],
 ];
 
 async function main() {
@@ -609,6 +653,7 @@ async function main() {
     ["sync", ["settings"], "Reception PC"], [`org-${FIXTURE_ORG.slug}-sync`, ["settings"], "ROW_VERSION_STALE"], ["overview", ["settings"], "Lakeside Veterinary Group"],
     ["configuration", ["fleetSwitches"], "Clinics open six days a week"], ["configuration", ["settings"], "Outbound reminders"],
     ["announcements", ["organizations"], "Maintenance on Saturday night"], ["data-requests", ["organizations"], "DR-0003"],
+    ["audit", ["supportSessions"], "Clinic audit log"], [`org-${FIXTURE_ORG.slug}-audit`, ["supportSessions"], "Audit log"],
   ];
   for (const [name, failOnly, kept] of PARTIAL) {
     api.options.failOnly = failOnly;

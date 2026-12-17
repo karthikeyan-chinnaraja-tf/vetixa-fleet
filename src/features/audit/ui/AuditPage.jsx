@@ -1,9 +1,10 @@
 // AuditPage.jsx — Audit and access: an organization's audit and data-access logs, Fleet's own activity, and the team.
-// Support access is read-only, time-boxed and needs a reason. Support sessions have no API yet and are marked as sample.
+// Support access is read-only, time-boxed and needs a reason; against the admin API it is SupportLive.jsx.
 import React from "react";
 import {alpha, C, FONT_SANS, FONT_MONO, useT, FI, Pill, Code, Card, CardHead, ColHead, OrgMark, Mono, btnLine, btnTerra, FleetShell, KpiStrip, FilterChips, Rows, Two, Avatar, Remote, SampleTag, SelectField, InputField, AuditEventRows, DataAccessRows, PagedBody, btnSm, btnOff} from "../../../shared/ui/index.js";
 import {formatDateTime, timeAgo} from "../../../shared/domain/time.js";
-import {useAudit, useOrgClinics, useAuditEvents, useDataAccess, useActivity, useSupportSessions} from "../application/useAudit.js";
+import {useAudit, useOrgClinics, useAuditEvents, useDataAccess, useActivity, useSampleSessions, useSupportSessions, useAuditPermissions} from "../application/useAudit.js";
+import {SessionsCard, OpenSessionCard, SupportRules} from "./SupportLive.jsx";
 import {LOGS, EMPTY_FILTER, teamKpis} from "../domain/audit.rules.js";
 
 const SEGRID = "minmax(150px,1.3fr) minmax(150px,1.6fr) minmax(96px,0.9fr) 52px 92px";
@@ -31,19 +32,40 @@ export default function AuditPage() {
 }
 
 function AuditBody({directory}) {
-  const live = directory.source === "api";
+  return directory.source === "api" ? <AuditBodyLive directory={directory}/> : (
+    <React.Fragment>
+      <KpiStrip items={teamKpis(directory.team)} min={170}/>
+      <div className="fl-cols">
+        <div className="fl-main">
+          <AudLogs directory={directory}/>
+          <AudSessions/>
+        </div>
+        <div className="fl-rail">
+          <AudTeam team={directory.team}/>
+          <AudRules/>
+          <AudStart/>
+        </div>
+      </div>
+    </React.Fragment>
+  );
+}
+
+function AuditBodyLive({directory}) {
+  const perms = useAuditPermissions();
+  const [orgFilter, setOrgFilter] = React.useState("");
+  const sessions = useSupportSessions(orgFilter);
   return (
     <React.Fragment>
       <KpiStrip items={teamKpis(directory.team)} min={170}/>
       <div className="fl-cols">
         <div className="fl-main">
           <AudLogs directory={directory}/>
-          <AudSessions live={live}/>
+          <SessionsCard directory={directory} orgFilter={orgFilter} setOrgFilter={setOrgFilter} sessions={sessions} me={perms.email}/>
         </div>
         <div className="fl-rail">
           <AudTeam team={directory.team}/>
-          <AudRules live={live}/>
-          <AudStart live={live}/>
+          <OpenSessionCard sessions={sessions} can={perms.can("openSupport")}/>
+          <SupportRules/>
         </div>
       </div>
     </React.Fragment>
@@ -132,13 +154,14 @@ function ActivityLog({orgs}) {
   );
 }
 
-function AudSessions({live}) {
-  const SESSIONS = useSupportSessions();
+// Sample mode only: the design's sessions.
+function AudSessions() {
+  const SESSIONS = useSampleSessions();
   const T = useT();
   return (
     <Card>
       <CardHead icon="key" title="Support sessions" caption="Read-only access to one org's schema · ends by itself"
-        right={live ? <SampleTag>Sample data · arrives in a later phase</SampleTag> : <Mono size={10.5} color={C.muted}>last 7 days</Mono>}/>
+        right={<Mono size={10.5} color={C.muted}>last 7 days</Mono>}/>
       <ColHead grid={SEGRID} gap={10} cols={[
         {label: "Organization"}, {label: "Reason"}, {label: "Started · ends"}, {label: "Reads", right: true}, {label: "State", right: true},
       ]}/>
@@ -199,14 +222,14 @@ function AudField({id, label, value, placeholder, hint, tail, readOnly, onChange
   );
 }
 
-function AudStart({live}) {
+// Sample mode only: the design's form. It opens nothing.
+function AudStart() {
   const [mins, setMins] = React.useState(30);
   const [reason, setReason] = React.useState("");
-  // Against a real API the form stays a design: starting a session arrives in a later phase.
-  const ready = !live && reason.trim().length > 0;
+  const ready = reason.trim().length > 0;
   return (
     <Card>
-      <CardHead icon="key" title="Start a support session" caption="Opens one org as tenant, read-only" right={live ? <SampleTag>Arrives in a later phase</SampleTag> : null}/>
+      <CardHead icon="key" title="Start a support session" caption="Opens one org as tenant, read-only"/>
       <div style={{padding: "9px 12px 10px", display: "flex", flexDirection: "column", gap: 12}}>
         <AudField id="aud-org" label="Organization" value="Cedar & Paw" readOnly tail={<FI name="chevDown" size={13} color={C.mutedSoft}/>}/>
         <AudField id="aud-reason" label="Reason · required" placeholder="Why you need access" onChange={e => setReason(e.target.value)} hint="The org owner sees this."/>
@@ -226,13 +249,14 @@ function AudStart({live}) {
         <button disabled={!ready} style={{...btnTerra, justifyContent: "center", ...(ready ? null : btnOff)}}>
           <FI name="key" size={13} color={ready ? C.onAccent : C.inkSoft}/>Start {mins} min session
         </button>
-        <div style={{fontSize: 10.5, color: C.muted, lineHeight: 1.5}}>{live ? "Not available yet. The form shows how a session will be started." : "Enabled once a reason is entered. You confirm with MFA before the session opens."}</div>
+        <div style={{fontSize: 10.5, color: C.muted, lineHeight: 1.5}}>Enabled once a reason is entered. You confirm with MFA before the session opens.</div>
       </div>
     </Card>
   );
 }
 
-function AudRules({live}) {
+// Sample mode only: the design's rules.
+function AudRules() {
   const rules = [
     "Read-only. No session can write tenant data.",
     "Time-boxed to 60 minutes at most. It ends by itself.",
@@ -243,8 +267,7 @@ function AudRules({live}) {
   ];
   return (
     <Card>
-      <CardHead icon="shield" title="Access rules" caption={live ? "The rules support sessions will follow" : "Enforced by the admin API, not by this screen"}
-        right={live ? <SampleTag>Arrives in a later phase</SampleTag> : null}/>
+      <CardHead icon="shield" title="Access rules" caption="Enforced by the admin API, not by this screen"/>
       <div style={{padding: "5px 0 6px"}}>
         {rules.map(r => (
           <div key={r} style={{display: "flex", alignItems: "flex-start", gap: 9, padding: "6px 12px"}}>

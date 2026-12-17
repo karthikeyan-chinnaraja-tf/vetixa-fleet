@@ -1,8 +1,9 @@
 // OrgLiveTabs.jsx — the parts of Organization detail that read the admin API: overview, clinics and audit log.
 import React from "react";
-import {alpha, C, FI, Pill, Code, Card, CardHead, ColHead, Mono, KpiStrip, KvRows, CardFoot, NotMeasured, AuditEventRows, btnSm} from "../../../shared/ui/index.js";
+import {alpha, C, FI, Pill, Code, Card, CardHead, ColHead, Mono, KpiStrip, KvRows, CardFoot, NotMeasured, AuditEventRows, Rows, Two, Remote, AgoAt, btnSm} from "../../../shared/ui/index.js";
 import {formatDate, timeAgo} from "../../../shared/domain/time.js";
-import {useOrgAudit} from "../application/useOrgDetail.js";
+import {useOrgAudit, useOrgSupportSessions} from "../application/useOrgDetail.js";
+import {sessionState, minutesLeft} from "../../../shared/domain/support.js";
 import {ORG_STATE, statusTone, statusLabel} from "../domain/org-detail.rules.js";
 
 const num = n => (typeof n === "number" ? n.toLocaleString("en-IN") : "");
@@ -116,6 +117,32 @@ export function OrgAuditCard({detail}) {
       <CardHead icon="history" title="Audit log" caption="What people did in this organization's clinics · field names only, never the values"
         right={<button style={btnSm} onClick={paged.reload}><FI name="refresh" size={12} color={C.inkSoft}/>Refresh</button>}/>
       <AuditEventRows paged={paged}/>
+    </Card>
+  );
+}
+
+// Support sessions into this organization: who, why, when and how many records were looked up. Opened on Audit and access.
+const SS_GRID = "minmax(170px,1.6fr) minmax(110px,1fr) 60px 104px";
+export function OrgSupportCard({detail}) {
+  const sessions = useOrgSupportSessions(detail.org.id);
+  return (
+    <Card>
+      <CardHead icon="key" title="Support sessions" caption="Read only, time-boxed · the owner sees each one in the clinic app"
+        right={<a href="#audit" style={btnSm}>Audit and access<FI name="arrowUR" size={12} color={C.inkSoft}/></a>}/>
+      <Remote remote={sessions} what="support sessions">{list => (list.length === 0
+        ? <div style={{padding: "12px 14px", fontSize: 12, color: C.muted}}>Nobody has opened a support session into this organization.</div>
+        : <Rows grid={SS_GRID} gap={10} items={list} keyOf={s => s.id} tone={s => (s.active ? "warn" : null)}
+          cols={[{label: "Opened by and why"}, {label: "When"}, {label: "Lookups", right: true}, {label: "State", right: true}]}
+          cells={s => {
+            const st = sessionState(s);
+            return [
+              <Two a={s.staff} b={s.reason}/>,
+              <div style={{minWidth: 0}}><AgoAt iso={s.openedAt}/><div className="fl-nw" style={{fontSize: 10.5, color: s.active ? C.terraInk : C.muted}}>{s.active ? minutesLeft(s.expiresAt) : st.label.toLowerCase()}</div></div>,
+              <Mono size={12} color={C.inkSoft} weight={600}>{s.lookups}</Mono>,
+              <Pill tone={st.tone} dot={false}>{st.label}</Pill>,
+            ];
+          }}/>)}</Remote>
+      <CardFoot><span>Sessions are opened, used and closed on Audit and access.</span></CardFoot>
     </Card>
   );
 }

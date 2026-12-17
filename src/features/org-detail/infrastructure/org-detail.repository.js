@@ -5,6 +5,7 @@ import {loadOrganizations, mapOrganization, ORGANIZATION_FIELDS} from "../../../
 import {loadAuditEvents} from "../../../shared/infrastructure/auditEvents.js";
 import {loadSyncSummary, loadDevices, loadSyncFailures} from "../../../shared/infrastructure/deviceSync.js";
 import {loadSettings} from "../../../shared/infrastructure/fleetSettings.js";
+import {loadSupportSessions} from "../../../shared/infrastructure/supportSessions.js";
 import {findOrgBySlug} from "../../../shared/domain/orgIdentity.js";
 import {SAMPLE_DETAIL, SAMPLE_BUNDLE} from "./org-detail.sample.js";
 
@@ -54,6 +55,7 @@ export const orgDetailRepository = {
   devices: (organizationId, filter, cursor) => loadDevices({organizationId, ...filter}, cursor),
   syncFailures: (organizationId, cursor) => loadSyncFailures(organizationId, cursor),
   settings: () => loadSettings(),
+  supportSessions: organizationId => loadSupportSessions(organizationId),
   // The tabs the API cannot fill yet read this in sample mode. It is never shown in api mode.
   sample: () => SAMPLE_BUNDLE,
 };
