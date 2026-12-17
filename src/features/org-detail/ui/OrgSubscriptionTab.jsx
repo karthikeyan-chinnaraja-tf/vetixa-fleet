@@ -1,18 +1,20 @@
 // OrgSubscriptionTab.jsx — one org's subscription: plan, add-ons, and which modules it has and why.
 import React from "react";
 import {alpha} from "../../../shared/ui/index.js";
-import {C, FONT_SANS, FONT_MONO, TONE, useT, FI, Pill, Code, Card, CardHead, ColHead, Bar, Spark, Dot, OrgMark, Mono, btnLine, btnTerra, btnInk, FleetShell, navigate, KpiStrip, FilterChips, SearchBox, RuleList, KvRows, NoteBox, CardFoot, Avatar, Toggle, Meter, CellMeter, Banner, Field, Eyebrow, Rows, OrgCell, Two, Txt, StepList, CodeBlock, SampleNote, Choice, btnSm, btnXs, btnSmDanger, RED} from "../../../shared/ui/index.js";
-import {useOrgDetail} from "../application/useOrgDetail.js";
+import {C, FONT_SANS, FONT_MONO, TONE, useT, FI, Pill, Code, Card, CardHead, ColHead, Bar, Spark, Dot, OrgMark, Mono, btnLine, btnTerra, btnInk, FleetShell, navigate, KpiStrip, FilterChips, SearchBox, RuleList, KvRows, NoteBox, CardFoot, Avatar, Toggle, Meter, CellMeter, Banner, Field, Eyebrow, Rows, OrgCell, Two, Txt, StepList, CodeBlock, SampleNote, Choice, btnSm, btnXs, btnSmDanger, RED, PricingNote} from "../../../shared/ui/index.js";
+import {useOrgSample} from "../application/useOrgDetail.js";
 import {SUB_STATUS, LIFECYCLE, inr} from "../../../shared/domain/subscription.js";
 
 const MD_GRID = "minmax(190px,1.7fr) 44px minmax(150px,1.3fr) 110px";
 const SOURCE = {plan: "In the plan", addon: "Paid add-on", grant: "Granted free", none: "Not in the plan"};
 
 export function OrgSubscriptionTab() {
-  const {ORG, ORG_SUB} = useOrgDetail();
+  const {ORG, ORG_SUB} = useOrgSample();
   const state = SUB_STATUS[ORG_SUB.status];
   const on = ORG_SUB.modules.filter(m => m.on).length;
   return (
+    <>
+    <PricingNote>The plan, add-ons and module sources on this tab come from the earlier plan design and are sample values.</PricingNote>
     <div className="fl-cols">
       <div className="fl-main">
         <Card>
@@ -88,5 +90,6 @@ export function OrgSubscriptionTab() {
         </Card>
       </div>
     </div>
+    </>
   );
 }

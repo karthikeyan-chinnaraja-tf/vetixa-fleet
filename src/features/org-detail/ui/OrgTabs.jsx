@@ -1,99 +1,70 @@
-// OrgTabs.jsx — the five tabs beside Overview on Organization detail.
+// OrgTabs.jsx — the parts of Organization detail that have no API yet. Sample mode only.
 import React from "react";
 import {alpha} from "../../../shared/ui/index.js";
 import {C, FONT_SANS, FONT_MONO, TONE, useT, FI, Pill, Code, Card, CardHead, ColHead, Bar, Spark, Dot, OrgMark, Mono, btnLine, btnTerra, btnInk, FleetShell, navigate, KpiStrip, FilterChips, SearchBox, RuleList, KvRows, NoteBox, CardFoot, Avatar, Toggle, Meter, CellMeter, Banner, Field, Eyebrow, btnSm, btnXs, btnSmDanger, RED} from "../../../shared/ui/index.js";
-import {useOrgDetail} from "../application/useOrgDetail.js";
+import {useOrgSample} from "../application/useOrgDetail.js";
 import {flagOverridden, userTone} from "../domain/org-detail.rules.js";
 import {quotaTone} from "../../../shared/domain/quota.js";
 
-const CL_GRID = "minmax(140px,1.5fr) 74px minmax(130px,1.2fr) 46px 58px 92px";
 const US_GRID = "minmax(160px,1.6fr) 104px 72px 84px minmax(110px,1fr)";
 const DV_GRID = "minmax(120px,1.5fr) minmax(96px,1.1fr) 52px minmax(82px,0.9fr) 58px 50px 92px";
 const QU_GRID = "minmax(130px,1.4fr) 84px 52px 60px 46px";
 const FL_GRID = "minmax(150px,1.6fr) 54px 64px minmax(130px,1.3fr) 104px";
 const AU_GRID = "74px 92px minmax(120px,1fr) minmax(150px,1.5fr) 62px";
 
-// ---------------- Clinics & users ----------------
-export function ClinicsUsersTab() {
-  const {ORG, ORG_CLINICS, ORG_USERS} = useOrgDetail();
-  const [adding, setAdding] = React.useState(true);
+// ---------------- Clinics: the parts with no API yet (users, adding a clinic) ----------------
+export function SampleUsersCard() {
+  const {ORG_USERS} = useOrgSample();
   return (
-    <div className="fl-cols">
-      <div className="fl-main">
-        <Card>
-          <CardHead icon="building" title="Clinics" caption={`${ORG_CLINICS.length} clinics · rows in ${ORG.schema}.clinics`}
-            right={<button style={btnSm} onClick={() => setAdding(true)}><FI name="plus" size={12} color={C.inkSoft}/>Add clinic</button>}/>
-          <ColHead grid={CL_GRID} gap={10} cols={[
-            {label: "Clinic"}, {label: "Code"}, {label: "GSTIN"}, {label: "Staff", right: true}, {label: "Devices", right: true}, {label: "State", right: true},
-          ]}/>
-          {ORG_CLINICS.map((c, i) => (
-            <div key={c.code} style={{
-              display: "grid", gridTemplateColumns: CL_GRID, gap: 10, alignItems: "center", padding: "8px 14px",
-              borderBottom: i === ORG_CLINICS.length - 1 ? "none" : `1px solid ${C.lineSoft}`,
-            }}>
-              <div style={{minWidth: 0}}>
-                <div className="fl-nw" style={{fontSize: 12.5, fontWeight: 600}}>{c.name}</div>
-                <Mono size={10} color={C.muted}>{c.tz}</Mono>
-              </div>
-              <div><Code>{c.code}</Code></div>
-              <div className="fl-nw" style={{minWidth: 0}}><Mono size={10.5} color={C.inkSoft}>{c.gstin}</Mono></div>
-              <div style={{textAlign: "right"}}><Mono size={12}>{c.staff}</Mono></div>
-              <div style={{textAlign: "right"}}><Mono size={12}>{c.devices}</Mono></div>
-              <div style={{display: "flex", justifyContent: "flex-end"}}><Pill tone={c.tone}>{c.state}</Pill></div>
+    <Card>
+      <CardHead icon="users" title="Users" caption="Directory rows in platform.users · roles in this org's clinic_members"
+        right={<button style={btnSm}><FI name="plus" size={12} color={C.inkSoft}/>Invite user</button>}/>
+      <ColHead grid={US_GRID} gap={10} cols={[
+        {label: "User"}, {label: "Role"}, {label: "Clinics"}, {label: "Status"}, {label: "Last seen"},
+      ]}/>
+      {ORG_USERS.map((u, i) => (
+        <div key={u.mail} style={{
+          display: "grid", gridTemplateColumns: US_GRID, gap: 10, alignItems: "center", padding: "6px 14px",
+          borderBottom: i === ORG_USERS.length - 1 ? "none" : `1px solid ${C.lineSoft}`,
+        }}>
+          <div style={{display: "flex", alignItems: "center", gap: 10, minWidth: 0}}>
+            <Avatar name={u.name}/>
+            <div style={{minWidth: 0}}>
+              <div className="fl-nw" style={{fontSize: 12, fontWeight: 600}}>{u.name}</div>
+              <div className="fl-nw" style={{fontSize: 10.5, color: C.muted}}>{u.mail}</div>
             </div>
-          ))}
-        </Card>
+          </div>
+          <div><Code>{u.role}</Code></div>
+          <div className="fl-nw" style={{fontSize: 11.5, color: C.inkSoft}}>{u.clinics}</div>
+          <div><Pill tone={userTone(u)} dot={false}>{u.status}</Pill></div>
+          <div style={{display: "flex", alignItems: "center", gap: 8, minWidth: 0}}>
+            <span className="fl-nw" style={{flex: 1, minWidth: 0}}><Mono size={10.5} color={C.muted}>{u.last}</Mono></span>
+            {u.status === "INVITED" && <button style={btnXs}>Resend</button>}
+          </div>
+        </div>
+      ))}
+      <CardFoot>
+        <span>Roles are per clinic. The same person can hold different roles in each one.</span>
+      </CardFoot>
+    </Card>
+  );
+}
 
-        <Card>
-          <CardHead icon="users" title="Users" caption="Directory rows in platform.users · roles in this org's clinic_members"
-            right={<button style={btnSm}><FI name="plus" size={12} color={C.inkSoft}/>Invite user</button>}/>
-          <ColHead grid={US_GRID} gap={10} cols={[
-            {label: "User"}, {label: "Role"}, {label: "Clinics"}, {label: "Status"}, {label: "Last seen"},
-          ]}/>
-          {ORG_USERS.map((u, i) => (
-            <div key={u.mail} style={{
-              display: "grid", gridTemplateColumns: US_GRID, gap: 10, alignItems: "center", padding: "6px 14px",
-              borderBottom: i === ORG_USERS.length - 1 ? "none" : `1px solid ${C.lineSoft}`,
-            }}>
-              <div style={{display: "flex", alignItems: "center", gap: 10, minWidth: 0}}>
-                <Avatar name={u.name}/>
-                <div style={{minWidth: 0}}>
-                  <div className="fl-nw" style={{fontSize: 12, fontWeight: 600}}>{u.name}</div>
-                  <div className="fl-nw" style={{fontSize: 10.5, color: C.muted}}>{u.mail}</div>
-                </div>
-              </div>
-              <div><Code>{u.role}</Code></div>
-              <div className="fl-nw" style={{fontSize: 11.5, color: C.inkSoft}}>{u.clinics}</div>
-              <div><Pill tone={userTone(u)} dot={false}>{u.status}</Pill></div>
-              <div style={{display: "flex", alignItems: "center", gap: 8, minWidth: 0}}>
-                <span className="fl-nw" style={{flex: 1, minWidth: 0}}><Mono size={10.5} color={C.muted}>{u.last}</Mono></span>
-                {u.status === "INVITED" && <button style={btnXs}>Resend</button>}
-              </div>
-            </div>
-          ))}
-          <CardFoot>
-            <span>Roles are per clinic. The same person can hold different roles in each one.</span>
-          </CardFoot>
-        </Card>
+export function SampleAddClinic() {
+  const [adding, setAdding] = React.useState(true);
+  return adding ? <AddClinicCard onClose={() => setAdding(false)}/> : (
+    <Card>
+      <CardHead icon="building" title="Add a clinic" caption="A row in this org's schema"/>
+      <div style={{padding: "8px 12px 9px"}}>
+        <div style={{fontSize: 11.5, color: C.inkSoft, lineHeight: 1.5}}>A new clinic needs no new schema and no migration.</div>
+        <button style={{...btnSm, marginTop: 10}} onClick={() => setAdding(true)}>Start</button>
       </div>
-
-      <div className="fl-rail">
-        {adding ? <AddClinicCard onClose={() => setAdding(false)}/> : (
-          <Card>
-            <CardHead icon="building" title="Add a clinic" caption="A row in this org's schema"/>
-            <div style={{padding: "8px 12px 9px"}}>
-              <div style={{fontSize: 11.5, color: C.inkSoft, lineHeight: 1.5}}>A new clinic needs no new schema and no migration.</div>
-              <button style={{...btnSm, marginTop: 10}} onClick={() => setAdding(true)}>Start</button>
-            </div>
-          </Card>
-        )}
-      </div>
-    </div>
+    </Card>
   );
 }
 
 function AddClinicCard({onClose}) {
-  const {ORG} = useOrgDetail();
+  const {ORG} = useOrgSample();
   const creates = [
     ["clinics", "1 row, with its own GSTIN"],
     ["addresses", "1 row"],
@@ -132,7 +103,7 @@ function AddClinicCard({onClose}) {
 
 // ---------------- Devices & sync ----------------
 export function DevicesSyncTab() {
-  const {ORG, ORG_DEVICES, ORG_QUEUES, ORG_ERRORS} = useOrgDetail();
+  const {ORG, ORG_DEVICES, ORG_QUEUES, ORG_ERRORS} = useOrgSample();
   const kpis = [
     {label: "Devices", value: "11", sub: "across 2 clinics", tone: "idle"},
     {label: "Failing", value: "3", sub: "rejected pushes", tone: "crit", pulse: true},
@@ -227,7 +198,7 @@ export function DevicesSyncTab() {
 
 // ---------------- Flags ----------------
 export function OrgFlagsTab() {
-  const {FLAGS} = useOrgDetail();
+  const {FLAGS} = useOrgSample();
   return (
     <div className="fl-cols">
       <div className="fl-main">
@@ -270,7 +241,7 @@ export function OrgFlagsTab() {
 
 // ---------------- Usage ----------------
 export function OrgUsageTab() {
-  const {ORG, QUOTAS, ORG_TRENDS, ORG_TOPUPS} = useOrgDetail();
+  const {ORG, QUOTAS, ORG_TRENDS, ORG_TOPUPS} = useOrgSample();
   return (
     <div className="fl-cols">
       <div className="fl-main">
@@ -321,9 +292,9 @@ export function OrgUsageTab() {
   );
 }
 
-// ---------------- Audit ----------------
-export function OrgAuditTab() {
-  const {ORG, ORG_SESSIONS, ORG_AUDIT, ORG_ACCESS} = useOrgDetail();
+// ---------------- Audit: the parts with no API yet (support sessions, Fleet actions, access summary) ----------------
+export function SampleOrgAccess() {
+  const {ORG, ORG_SESSIONS, ORG_AUDIT, ORG_ACCESS} = useOrgSample();
   return (
     <div className="fl-cols">
       <div className="fl-main">
@@ -356,7 +327,6 @@ export function OrgAuditTab() {
               <div style={{display: "flex", justifyContent: "flex-end"}}><Pill tone={a.result === "ok" ? "ok" : "crit"} dot={false}>{a.result}</Pill></div>
             </div>
           ))}
-          <CardFoot><span>The clinic's own audit log lives in its schema and is not shown here.</span></CardFoot>
         </Card>
       </div>
       <div className="fl-rail">

@@ -12,14 +12,13 @@ export const INVOICE_STATUS = {
 
 export const isOutstanding = invoice => invoice.status !== "paid";
 
-// What happens this many days after the due date. Suspension is never automatic.
+// What happens this many days after the due date. Suspension is not on the ladder: it is a person's decision.
 export const DUNNING = [
   {day: 0, step: "Invoice sent by email and WhatsApp"},
   {day: 3, step: "First reminder to the billing contact"},
   {day: 7, step: "Second reminder, copied to Fleet ops"},
   {day: 15, step: "Banner for admins in the clinic app"},
-  {day: 30, step: "Read-only mode: records can be viewed and printed, not added"},
-  {day: 45, step: "Suspension, only after a call to the owner"},
+  {day: 30, step: "SMS and WhatsApp stop. New seats and new clinics are blocked. Clinical records keep working"},
 ];
 
 export const dunningStep = daysLate => {

@@ -1,0 +1,10 @@
+{
+  "stage": "dev",
+  "apiUrl": "http://localhost:4001/graphql",
+  "auth": {"mode": "local", "localSub": "local-fleet-engineer-sub"},
+  "environments": [
+    {"stage": "dev", "label": "Dev", "url": ""},
+    {"stage": "qa", "label": "Stage", "url": ""},
+    {"stage": "prod", "label": "Production", "url": ""}
+  ]
+}

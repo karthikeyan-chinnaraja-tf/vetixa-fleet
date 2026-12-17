@@ -1,7 +1,7 @@
 // BillingPage.jsx — Billing & payments: this month's invoices, who has not paid, and recording offline payments.
 import React from "react";
 import {alpha} from "../../../shared/ui/index.js";
-import {C, FONT_SANS, FONT_MONO, TONE, useT, FI, Pill, Code, Card, CardHead, ColHead, Bar, Spark, Dot, OrgMark, Mono, btnLine, btnTerra, btnInk, FleetShell, navigate, KpiStrip, FilterChips, SearchBox, RuleList, KvRows, NoteBox, CardFoot, Avatar, Toggle, Meter, CellMeter, Banner, Field, Eyebrow, btnSm, btnXs, btnSmDanger, RED} from "../../../shared/ui/index.js";
+import {C, FONT_SANS, FONT_MONO, TONE, useT, FI, Pill, Code, Card, CardHead, ColHead, Bar, Spark, Dot, OrgMark, Mono, btnLine, btnTerra, btnInk, FleetShell, navigate, KpiStrip, FilterChips, SearchBox, RuleList, KvRows, NoteBox, CardFoot, Avatar, Toggle, Meter, CellMeter, Banner, Field, Eyebrow, btnSm, btnXs, btnSmDanger, RED, PricingNote} from "../../../shared/ui/index.js";
 import {useBilling} from "../application/useBilling.js";
 import {inr, DUNNING} from "../domain/billing.rules.js";
 
@@ -17,13 +17,14 @@ export default function BillingPage() {
     <FleetShell
       active="billing"
       title="Billing & payments"
-      caption="One invoice per org per cycle, from its subscription · collection through the payment provider · offline payments recorded here"
+      caption="One invoice per org per cycle · raised in the accounting tool · payments recorded here by hand"
       updated="Updated 3 min ago"
       actions={<React.Fragment>
         <button style={btnLine}><FI name="download" size={13} color={C.inkSoft}/>Export for accounts</button>
         <button style={btnTerra}><FI name="plus" size={13} color={C.onAccent}/>Record payment</button>
       </React.Fragment>}
     >
+      <PricingNote>Invoices are raised in the accounting tool and payment status is recorded here by hand; collection through a payment provider is future scope. Amounts and plan names here are sample values.</PricingNote>
       <KpiStrip items={kpis} min={170}/>
       <div className="fl-cols">
         <div className="fl-main">
@@ -114,7 +115,7 @@ export default function BillingPage() {
               <Field id="bp-ref" label="Reference · required" placeholder="UTR, cheque no. or receipt no."/>
               <Field id="bp-date" label="Received on" value="10 Dec 2026"/>
               <button style={{...btnTerra, justifyContent: "center"}}>Record and send receipt</button>
-              <div style={{fontSize: 10.5, color: C.muted, lineHeight: 1.5}}>Marks the invoice paid, stops reminders and lifts read-only mode. Audited.</div>
+              <div style={{fontSize: 10.5, color: C.muted, lineHeight: 1.5}}>Marks the invoice paid, stops reminders and lifts the day-30 restrictions. Audited.</div>
             </div>
           </Card>
           <Card>
@@ -127,7 +128,7 @@ export default function BillingPage() {
                 </div>
               ))}
             </div>
-            <NoteBox>Suspension is never automatic, and clinical records stay available to view and export throughout.</NoteBox>
+            <NoteBox>There is no read-only mode: clinical records keep working however late the payment is. Suspension is a manual decision after a call to the owner, never automatic, and reading and export are kept.</NoteBox>
           </Card>
           <Card>
             <CardHead icon="list" title="Who handles what" caption="Fleet is not the ledger"/>

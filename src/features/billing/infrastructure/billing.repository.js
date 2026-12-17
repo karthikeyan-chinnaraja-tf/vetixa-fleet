@@ -17,7 +17,7 @@ const STATE = {
   LV: {status: "paid", method: "Bank transfer", due: "05 Dec"},
 };
 
-const SUSPENDED = {code: "PV", name: "Peakside Veterinary", color: "#6c6258", plan: "Growth", status: "overdue", method: "Bank transfer", due: "15 Oct", daysLate: 56, note: "Suspended 11 days ago, at day 45, after a call to the owner."};
+const SUSPENDED = {code: "PV", name: "Peakside Veterinary", color: "#6c6258", plan: "Growth", status: "overdue", method: "Bank transfer", due: "15 Oct", daysLate: 56, note: "Suspended 11 days ago by k.thomas, after a call to the owner."};
 
 const UPCOMING = [
   {org: "Fernhill Pet Hospital", what: "Trial ends", when: "30 Dec", detail: "Growth · no payment method on file"},

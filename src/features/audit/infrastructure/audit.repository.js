@@ -1,15 +1,44 @@
-// audit.repository.js — mock adapter for this feature. Swap the body of load() for the admin API client.
-import {ORGS, KPIS, SERVICES, ROLLOUT, ACTIVITY, DATAQ, DEVICES, SYNC_KPIS, PIPELINE, CHANNELS, PUSH_ERRORS, MIGRATIONS, SCHEMA_STATE, APP_RELEASE, SESSIONS, AUDIT, TEAM, GOLIVE} from "../../../shared/infrastructure/mockAdminApi.js";
+// audit.repository.js — who did what: an organization's audit and data-access logs, Fleet's own activity, and the team.
+// The admin API in api mode; audit.sample.js in sample mode.
+import {adminApi, isSampleMode} from "../../../shared/infrastructure/adminApi.js";
+import {loadAuditEvents, loadDataAccessEvents} from "../../../shared/infrastructure/auditEvents.js";
+import {TEAM_FIELDS, mapTeamMember, SAMPLE_TEAM} from "../../../shared/infrastructure/fleetTeam.js";
+import {roleLabel} from "../../../shared/domain/fleetRoles.js";
+import {SAMPLE_ACTIVITY, SAMPLE_ORGS, SAMPLE_CLINICS, SAMPLE_SESSIONS} from "./audit.sample.js";
 
-export const AUD_KPIS = [
-  {label: "Active sessions", value: "1", sub: "r.kulkarni · Harborview · 6 min left", tone: "warn", pulse: true},
-  {label: "Sessions 30d", value: "14", sub: "across 9 orgs · median 18 min", tone: "idle"},
-  {label: "Fleet writes 24h", value: "37", sub: "29 by system · 8 by people", tone: "idle"},
-  {label: "Danger actions 30d", value: "2", sub: "1 suspend · 1 scheduled delete", tone: "warn"},
-  {label: "Team without MFA", value: "1", sub: "k.thomas · blocked from danger actions", tone: "crit"},
-];
+export const DIRECTORY_QUERY = `query FleetAuditDirectory { organizations { id code name } team { ${TEAM_FIELDS} } }`;
+export const CLINICS_QUERY = `query FleetOrganizationClinics($id: ID!) { organization(id: $id) { clinics { id name } } }`;
+export const ACTIVITY_QUERY = `query FleetActivity($page: FleetPageInput) {
+  activity(page: $page) { items { id occurredAt actorEmail actorRole action target organizationId reason success } nextCursor }
+}`;
+
+export const mapDirectory = (data, source = "api") => ({
+  source,
+  orgs: data.organizations.map(o => ({id: o.id, name: o.name})),
+  team: data.team.map(mapTeamMember),
+});
+
+export const mapActivity = e => ({
+  id: e.id, occurredAt: e.occurredAt, actor: e.actorEmail, role: roleLabel(e.actorRole), action: e.action,
+  target: e.target || "", organizationId: e.organizationId || null, reason: e.reason || "", ok: e.success,
+});
 
 export const auditRepository = {
-  // Synchronous while the data is sample data. It becomes async when it calls the admin API.
-  load: () => ({AUD_KPIS, SESSIONS, AUDIT, TEAM}),
+  load: async () => (isSampleMode()
+    ? mapDirectory({organizations: SAMPLE_ORGS, team: SAMPLE_TEAM}, "sample")
+    : mapDirectory(await adminApi.query(DIRECTORY_QUERY))),
+  clinics: async organizationId => {
+    if (isSampleMode()) return SAMPLE_CLINICS;
+    return (await adminApi.query(CLINICS_QUERY, {id: organizationId})).organization.clinics.map(c => ({id: c.id, name: c.name}));
+  },
+  auditEvents: (filter, cursor, limit) => loadAuditEvents(filter, cursor, limit),
+  dataAccessEvents: (filter, cursor, limit) => loadDataAccessEvents(filter, cursor, limit),
+  activity: async (cursor, limit = 50) => {
+    const page = isSampleMode()
+      ? {items: SAMPLE_ACTIVITY, nextCursor: null}
+      : (await adminApi.query(ACTIVITY_QUERY, {page: cursor ? {limit, cursor} : {limit}})).activity;
+    return {items: page.items.map(mapActivity), nextCursor: page.nextCursor || null};
+  },
+  // No API yet: sample rows in every mode.
+  sampleSessions: () => SAMPLE_SESSIONS,
 };

@@ -1,60 +1,144 @@
-// fleet-audit.jsx — Module 7: Audit & support access.
-// Support access at launch is read-only, time-boxed and needs a reason. Every read made in a
-// session goes to data_access_logs in that org's schema; every Fleet write lands in the audit log here.
+// AuditPage.jsx — Audit and access: an organization's audit and data-access logs, Fleet's own activity, and the team.
+// Support access is read-only, time-boxed and needs a reason. Support sessions have no API yet and are marked as sample.
 import React from "react";
-import {alpha} from "../../../shared/ui/index.js";
-import {KpiStrip as KpiCards} from "../../../shared/ui/index.js";
-import {C, FONT_SANS, FONT_MONO, FONT_SERIF, TONE, useT, FI, Pill, Code, Card, CardHead, ColHead, FleetGroup, Bar, Spark, Dot, OrgMark, Mono, Kbd, InspectorRow, btnLine, btnTerra, btnInk, FleetShell, navigate} from "../../../shared/ui/index.js";
-import {useAudit} from "../application/useAudit.js";
-import {AUD_CATS} from "../domain/audit.rules.js";
+import {alpha, C, FONT_SANS, FONT_MONO, useT, FI, Pill, Code, Card, CardHead, ColHead, OrgMark, Mono, btnLine, btnTerra, FleetShell, KpiStrip, FilterChips, Rows, Two, Avatar, Remote, SampleTag, SelectField, InputField, AuditEventRows, DataAccessRows, PagedBody, btnSm, btnOff} from "../../../shared/ui/index.js";
+import {formatDateTime, timeAgo} from "../../../shared/domain/time.js";
+import {useAudit, useOrgClinics, useAuditEvents, useDataAccess, useActivity, useSupportSessions} from "../application/useAudit.js";
+import {LOGS, EMPTY_FILTER, teamKpis} from "../domain/audit.rules.js";
 
 const SEGRID = "minmax(150px,1.3fr) minmax(150px,1.6fr) minmax(96px,0.9fr) 52px 92px";
+const ACT_GRID = "118px minmax(130px,1fr) minmax(120px,1fr) minmax(150px,1.5fr) 64px";
 
-const AUGRID = "74px 92px minmax(120px,1fr) minmax(150px,1.5fr) 62px";
-
-function AuditPage() {
-  const {AUDIT} = useAudit();
-  const [cat, setCat] = React.useState("all");
-  const rows = cat === "all" ? AUDIT : AUDIT.filter(a => a.cat === cat);
+export default function AuditPage() {
+  const remote = useAudit();
+  const live = !!remote.data && remote.data.source === "api";
   return (
     <FleetShell
       active="audit"
-      title="Audit & support access"
-      caption="Who looked at tenant data, who changed the fleet, and why"
-      updated="Updated just now"
-      actions={<React.Fragment>
-        <button style={btnLine}><FI name="download" size={13} color={C.inkSoft}/>Export log</button>
-        <button style={btnTerra}><FI name="key" size={13} color={C.onAccent}/>Start support session</button>
-      </React.Fragment>}
+      wired
+      title="Audit and access"
+      caption="Who did what in an organization, who changed the fleet, and who can sign in"
+      actions={live ? <button style={btnLine} onClick={remote.reload}><FI name="refresh" size={13} color={C.inkSoft}/>Refresh</button> : (
+        <React.Fragment>
+          <button style={btnLine}><FI name="download" size={13} color={C.inkSoft}/>Export log</button>
+          <button style={btnTerra}><FI name="key" size={13} color={C.onAccent}/>Start support session</button>
+        </React.Fragment>
+      )}
     >
-      <AudKpis/>
-      <div className="fl-cols">
-        <div className="fl-main">
-          <AudSessions/>
-          <AudLog rows={rows} cat={cat} setCat={setCat}/>
-        </div>
-        <div className="fl-rail">
-          <AudStart/>
-          <AudRules/>
-          <AudTeam/>
-        </div>
-      </div>
+      <Remote remote={remote} what="the audit page">{directory => <AuditBody directory={directory}/>}</Remote>
     </FleetShell>
   );
 }
 
-function AudKpis() {
-  const {AUD_KPIS} = useAudit();
-  return <KpiCards items={AUD_KPIS}/>;
+function AuditBody({directory}) {
+  const live = directory.source === "api";
+  return (
+    <React.Fragment>
+      <KpiStrip items={teamKpis(directory.team)} min={170}/>
+      <div className="fl-cols">
+        <div className="fl-main">
+          <AudLogs directory={directory}/>
+          <AudSessions live={live}/>
+        </div>
+        <div className="fl-rail">
+          <AudTeam team={directory.team}/>
+          <AudRules live={live}/>
+          <AudStart live={live}/>
+        </div>
+      </div>
+    </React.Fragment>
+  );
 }
 
-function AudSessions() {
-  const {SESSIONS} = useAudit();
+// One card, three logs. The two organization logs share the organization picker and the filters.
+function AudLogs({directory}) {
+  const [log, setLog] = React.useState("audit");
+  const [orgId, setOrgId] = React.useState(directory.orgs.length ? directory.orgs[0].id : "");
+  const [draft, setDraft] = React.useState(EMPTY_FILTER);
+  const [applied, setApplied] = React.useState(EMPTY_FILTER);
+  const pickOrg = id => { setOrgId(id); setDraft(EMPTY_FILTER); setApplied(EMPTY_FILTER); };
+  const captions = {
+    audit: "What people did in the chosen organization's clinics · field names only, never the values",
+    access: "Who opened which kind of record in the chosen organization",
+    activity: "What people did in Fleet itself · written with the change",
+  };
+  return (
+    <Card>
+      <CardHead icon="history" title={LOGS.find(l => l.id === log).label} caption={captions[log]}/>
+      <FilterChips chips={LOGS} value={log} onChange={setLog}/>
+      {log === "activity" ? <ActivityLog orgs={directory.orgs}/> : directory.orgs.length === 0 ? (
+        <div style={{padding: "12px 14px", fontSize: 12, color: C.muted}}>There are no organizations yet, so there is no log to read.</div>
+      ) : (
+        <React.Fragment>
+          <Filters log={log} orgs={directory.orgs} orgId={orgId} pickOrg={pickOrg} draft={draft} setDraft={setDraft}
+            onApply={() => setApplied(draft)} onClear={() => { setDraft(EMPTY_FILTER); setApplied(EMPTY_FILTER); }}/>
+          {log === "audit" ? <AuditLog orgId={orgId} filter={applied}/> : <AccessLog orgId={orgId} filter={applied}/>}
+        </React.Fragment>
+      )}
+    </Card>
+  );
+}
+
+function Filters({log, orgs, orgId, pickOrg, draft, setDraft, onApply, onClear}) {
+  const clinics = useOrgClinics(orgId);
+  const set = key => value => setDraft(d => ({...d, [key]: value}));
+  const clinicOptions = [{value: "", label: clinics.status === "loading" ? "Loading…" : "All clinics"}, ...(clinics.data || []).map(c => ({value: c.id, label: c.name}))];
+  return (
+    <form onSubmit={e => { e.preventDefault(); onApply(); }} style={{padding: "7px 12px", borderBottom: `1px solid ${C.line}`, display: "flex", alignItems: "center", gap: "7px 12px", flexWrap: "wrap"}}>
+      <SelectField id="aud-f-org" label="Organization" value={orgId} onChange={pickOrg} options={orgs.map(o => ({value: o.id, label: o.name}))}/>
+      <SelectField id="aud-f-clinic" label="Clinic" value={draft.clinicId} onChange={set("clinicId")} options={clinicOptions}/>
+      {log === "audit" && <InputField id="aud-f-action" label="Action" value={draft.action} onChange={set("action")} placeholder="UPDATE" width={96}/>}
+      {log === "audit" && <InputField id="aud-f-table" label="Table" value={draft.entityTable} onChange={set("entityTable")} placeholder="visits" width={110}/>}
+      {log === "audit" && <SelectField id="aud-f-result" label="Result" value={draft.result} onChange={set("result")} options={[{value: "", label: "Any"}, {value: "ok", label: "Succeeded"}, {value: "failed", label: "Failed"}]}/>}
+      {log === "access" && <InputField id="aud-f-type" label="Record type" value={draft.entityType} onChange={set("entityType")} placeholder="patient" width={110}/>}
+      <InputField id="aud-f-from" label="From" type="date" value={draft.fromDay} onChange={set("fromDay")} width={128}/>
+      <InputField id="aud-f-to" label="To" type="date" value={draft.toDay} onChange={set("toDay")} width={128}/>
+      <div style={{display: "flex", gap: 7}}>
+        <button type="submit" style={btnSm}>Apply filters</button>
+        <button type="button" style={btnSm} onClick={onClear}>Clear</button>
+      </div>
+    </form>
+  );
+}
+
+function AuditLog({orgId, filter}) {
+  return <AuditEventRows paged={useAuditEvents(orgId, filter)}/>;
+}
+
+function AccessLog({orgId, filter}) {
+  return <DataAccessRows paged={useDataAccess(orgId, filter)}/>;
+}
+
+function ActivityLog({orgs}) {
+  const paged = useActivity();
+  const orgName = id => (orgs.find(o => o.id === id) || {}).name || "";
+  return (
+    <PagedBody paged={paged} what="Fleet activity" empty="Nobody has changed anything in Fleet yet.">
+      {items => (
+        <Rows grid={ACT_GRID} items={items} keyOf={a => a.id} tone={a => (a.ok ? null : "crit")}
+          cols={[{label: "When"}, {label: "Actor"}, {label: "Action"}, {label: "Target"}, {label: "Result", right: true}]}
+          cells={a => [
+            <span className="fl-nw"><Mono size={10.5} color={C.muted}>{formatDateTime(a.occurredAt)}</Mono></span>,
+            <Two a={a.actor} b={a.role}/>,
+            <span className="fl-nw" style={{minWidth: 0}}><Mono size={11} color={C.inkSoft}>{a.action}</Mono></span>,
+            <div style={{minWidth: 0}}>
+              <div className="fl-nw" title={a.target} style={{fontSize: 11.5, color: a.target || orgName(a.organizationId) ? C.inkSoft : C.muted}}>{[a.target, orgName(a.organizationId)].filter(Boolean).join(" · ") || "No target"}</div>
+              {a.reason && <div className="fl-nw" title={a.reason} style={{fontSize: 10.5, color: C.muted}}>{a.reason}</div>}
+            </div>,
+            <Pill tone={a.ok ? "ok" : "crit"} dot={false}>{a.ok ? "ok" : "failed"}</Pill>,
+          ]}/>
+      )}
+    </PagedBody>
+  );
+}
+
+function AudSessions({live}) {
+  const SESSIONS = useSupportSessions();
   const T = useT();
   return (
     <Card>
       <CardHead icon="key" title="Support sessions" caption="Read-only access to one org's schema · ends by itself"
-        right={<Mono size={10.5} color={C.muted}>last 7 days</Mono>}/>
+        right={live ? <SampleTag>Sample data · arrives in a later phase</SampleTag> : <Mono size={10.5} color={C.muted}>last 7 days</Mono>}/>
       <ColHead grid={SEGRID} gap={10} cols={[
         {label: "Organization"}, {label: "Reason"}, {label: "Started · ends"}, {label: "Reads", right: true}, {label: "State", right: true},
       ]}/>
@@ -96,54 +180,6 @@ function AudSessions() {
   );
 }
 
-function AudLog({rows, cat, setCat}) {
-  return (
-    <Card>
-      <CardHead icon="history" title="Fleet audit log" caption="Every write made from this console or by its jobs · append-only"/>
-      <div style={{padding: "7px 12px", borderBottom: `1px solid ${C.line}`, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap"}}>
-        {AUD_CATS.map(c => {
-          const on = cat === c.id;
-          return <button key={c.id} onClick={() => setCat(c.id)} style={{
-            padding: "5px 12px", borderRadius: 999,
-            background: on ? C.ink : "transparent", color: on ? C.card : (c.accent ? C.rust : C.inkSoft),
-            border: on ? "0" : `1px solid ${C.line}`, fontSize: 11.5, fontWeight: 500,
-            cursor: "pointer", fontFamily: FONT_SANS, whiteSpace: "nowrap", flexShrink: 0,
-          }}>{c.label}</button>;
-        })}
-        <div style={{marginLeft: "auto", display: "flex", alignItems: "center", gap: 8, padding: "5px 11px", background: C.card, border: `1px solid ${C.line}`, borderRadius: 999, minWidth: 0, flexShrink: 1}}>
-          <FI name="search" size={12} color={C.muted}/>
-          <span className="fl-nw" style={{fontSize: 11.5, color: C.mutedSoft, minWidth: 0}}>Actor, schema or request id…</span>
-        </div>
-      </div>
-      <ColHead grid={AUGRID} gap={10} cols={[
-        {label: "When"}, {label: "Actor"}, {label: "Action"}, {label: "Target"}, {label: "Result", right: true},
-      ]}/>
-      {rows.map((a, i) => (
-        <div key={i} style={{
-          display: "grid", gridTemplateColumns: AUGRID, gap: 10, alignItems: "center", padding: "6px 14px",
-          borderBottom: i === rows.length - 1 ? "none" : `1px solid ${C.lineSoft}`,
-          background: a.cat === "danger" ? alpha(C.red, "06") : "transparent",
-        }}>
-          <div className="fl-nw"><Mono size={10.5} color={C.muted}>{a.t}</Mono></div>
-          <div className="fl-nw" style={{minWidth: 0}}><Mono size={11} color={a.who === "system" ? C.muted : C.ink} weight={600}>{a.who}</Mono></div>
-          <div className="fl-nw" style={{minWidth: 0}}><Mono size={11} color={a.cat === "danger" ? C.rust : C.inkSoft}>{a.action}</Mono></div>
-          <div style={{minWidth: 0}}>
-            <div className="fl-nw" style={{fontSize: 11.5, color: C.inkSoft}}>{a.target}</div>
-            <span className="fl-nw" style={{display: "block", minWidth: 0}}><Mono size={9.5} color={C.mutedSoft}>{a.req}</Mono></span>
-          </div>
-          <div style={{display: "flex", justifyContent: "flex-end"}}>
-            <Pill tone={a.result === "ok" ? "ok" : "crit"} dot={false}>{a.result}</Pill>
-          </div>
-        </div>
-      ))}
-      <div style={{padding: "6px 14px", background: C.cardAlt, borderTop: `1px solid ${C.line}`, display: "flex", justifyContent: "space-between", gap: 14, flexWrap: "wrap"}}>
-        <span style={{fontSize: 11, color: C.muted}}>Showing {rows.length} entries</span>
-        <span style={{fontSize: 11, color: C.muted}}>Stored in <Mono size={10.5}>platform.audit_log</Mono> · kept 2 years</span>
-      </div>
-    </Card>
-  );
-}
-
 function AudField({id, label, value, placeholder, hint, tail, readOnly, onChange}) {
   return (
     <div>
@@ -163,13 +199,14 @@ function AudField({id, label, value, placeholder, hint, tail, readOnly, onChange
   );
 }
 
-function AudStart() {
+function AudStart({live}) {
   const [mins, setMins] = React.useState(30);
   const [reason, setReason] = React.useState("");
-  const ready = reason.trim().length > 0;
+  // Against a real API the form stays a design: starting a session arrives in a later phase.
+  const ready = !live && reason.trim().length > 0;
   return (
     <Card>
-      <CardHead icon="key" title="Start a support session" caption="Opens one org as tenant, read-only"/>
+      <CardHead icon="key" title="Start a support session" caption="Opens one org as tenant, read-only" right={live ? <SampleTag>Arrives in a later phase</SampleTag> : null}/>
       <div style={{padding: "9px 12px 10px", display: "flex", flexDirection: "column", gap: 12}}>
         <AudField id="aud-org" label="Organization" value="Cedar & Paw" readOnly tail={<FI name="chevDown" size={13} color={C.mutedSoft}/>}/>
         <AudField id="aud-reason" label="Reason · required" placeholder="Why you need access" onChange={e => setReason(e.target.value)} hint="The org owner sees this."/>
@@ -186,27 +223,28 @@ function AudStart() {
           </div>
         </div>
         <AudField id="aud-access" label="Access" value="Read-only" readOnly tail={<Code>locked</Code>} hint="Write access is not offered at launch."/>
-        <button disabled={!ready} style={{...btnTerra, justifyContent: "center", opacity: ready ? 1 : 0.55, cursor: ready ? "pointer" : "default"}}>
-          <FI name="key" size={13} color={C.onAccent}/>Start {mins} min session
+        <button disabled={!ready} style={{...btnTerra, justifyContent: "center", ...(ready ? null : btnOff)}}>
+          <FI name="key" size={13} color={ready ? C.onAccent : C.inkSoft}/>Start {mins} min session
         </button>
-        <div style={{fontSize: 10.5, color: C.muted, lineHeight: 1.5}}>Enabled once a reason is entered. You confirm with MFA before the session opens.</div>
+        <div style={{fontSize: 10.5, color: C.muted, lineHeight: 1.5}}>{live ? "Not available yet. The form shows how a session will be started." : "Enabled once a reason is entered. You confirm with MFA before the session opens."}</div>
       </div>
     </Card>
   );
 }
 
-function AudRules() {
+function AudRules({live}) {
   const rules = [
     "Read-only. No session can write tenant data.",
     "Time-boxed to 60 minutes at most. It ends by itself.",
     "A reason is mandatory and is shown to the org owner.",
     "Every read is written to data_access_logs in the org's schema.",
     "One org per session. One active session per person.",
-    "Suspend, delete and export need the Engineer role and MFA.",
+    "Viewers read everything and change nothing. Ops open sessions. Suspend, delete and restore need an Engineer, a fresh MFA prompt and a reason.",
   ];
   return (
     <Card>
-      <CardHead icon="shield" title="Access rules" caption="Enforced by the admin API, not by this screen"/>
+      <CardHead icon="shield" title="Access rules" caption={live ? "The rules support sessions will follow" : "Enforced by the admin API, not by this screen"}
+        right={live ? <SampleTag>Arrives in a later phase</SampleTag> : null}/>
       <div style={{padding: "5px 0 6px"}}>
         {rules.map(r => (
           <div key={r} style={{display: "flex", alignItems: "flex-start", gap: 9, padding: "6px 12px"}}>
@@ -222,35 +260,29 @@ function AudRules() {
   );
 }
 
-function AudTeam() {
-  const {TEAM} = useAudit();
+function AudTeam({team}) {
   return (
     <Card>
-      <CardHead icon="users" title="Fleet team" caption="Separate sign-in from the clinic app"
-        right={<button style={{...btnLine, padding: "4px 10px", fontSize: 11}}>Manage</button>}/>
+      <CardHead icon="users" title="Fleet team" caption="Fleet's own sign-in, separate from the clinic app"/>
       <div style={{padding: "4px 0"}}>
-        {TEAM.map(p => (
-          <div key={p.mail} style={{display: "flex", alignItems: "center", gap: 10, padding: "5px 12px"}}>
-            <div style={{
-              width: 26, height: 26, borderRadius: 99, flexShrink: 0, background: C.bgDeep, color: C.inkSoft,
-              display: "flex", alignItems: "center", justifyContent: "center", fontSize: 9.5, fontWeight: 700,
-            }}>{p.name.replace(".", "").split(" ").map(w => w[0]).join("")}</div>
+        {team.length === 0 && <div style={{padding: "6px 12px", fontSize: 12, color: C.muted}}>Nobody is on the team yet.</div>}
+        {team.map(p => (
+          <div key={p.id} style={{display: "flex", alignItems: "center", gap: 10, padding: "5px 12px"}}>
+            <Avatar name={p.name}/>
             <div style={{minWidth: 0, flex: 1}}>
               <div className="fl-nw" style={{fontSize: 12, fontWeight: 600}}>{p.name}</div>
-              <div className="fl-nw" style={{fontSize: 10.5, color: C.muted}}>{p.mail} · {p.last}</div>
+              <div className="fl-nw" title={p.email} style={{fontSize: 10.5, color: C.muted}}>{p.email} · {p.lastSeenAt ? "seen " + timeAgo(p.lastSeenAt) : "never signed in"}</div>
             </div>
             <div style={{display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4, flexShrink: 0}}>
-              <Code>{p.role}</Code>
-              <Pill tone={p.mfa ? "ok" : "crit"} dot={false}>{p.mfa ? "MFA on" : "No MFA"}</Pill>
+              <Code>{p.roleLabel}</Code>
+              {!p.active && <Pill tone="idle" dot={false}>Disabled</Pill>}
             </div>
           </div>
         ))}
       </div>
       <div style={{margin: "4px 12px 9px", fontSize: 10.5, color: C.muted, lineHeight: 1.5}}>
-        Ops can provision, request sync and open support sessions. Engineers can also run migrations and use the danger zone.
+        Viewers read everything. Ops also provision, announce, open support sessions and record payments. Engineers also run migrations, flags, fleet-wide switches and restores. On deployed stages the sign-in service asks for MFA.
       </div>
     </Card>
   );
 }
-
-export default AuditPage;

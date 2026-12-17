@@ -1,12 +1,14 @@
 # Vetixa - Fleet
 
-Design prototype of Fleet, the internal console the Vetixa team uses to set up, maintain and monitor clinic organizations. React 18, bundled with esbuild. Every screen shows sample data; there is no backend yet. Read `README.md` for the layout and routes, and `docs/DECISIONS.md` for what is decided and what is assumed.
+Fleet is the internal console the Vetixa team uses to set up, maintain and monitor clinic organizations. React 18, bundled with esbuild. It began as a design prototype; six screens now read the Fleet admin API in `petcare-backend`, and every other screen still shows sample data and says so. Read `README.md` for the layout, the routes and the two modes, and `docs/DECISIONS.md` for what is decided and what is assumed.
 
 ## Commands
 
 - `npm install` once.
 - `npm run build` writes `assets/fleet.js`. Open `index.html` in a browser to view; routes are `#name` hashes.
-- `npm run check` builds, renders every route, then mounts each route and clicks every button. Run it after every change. It does not check how pages look.
+- `npm run check` builds, renders every route, then mounts each route and clicks every button, in sample mode and in api mode against fixtures shaped like the admin API. Run it after every change. It does not check how pages look.
+- `npm test` runs the unit tests (`node --test`, no test library). Run it after every change.
+- `npm run dev` rebuilds on change and serves the folder on `http://localhost:5180`. With `config.json` present it reads the local admin API on port 4001 (`npm run local:fleet-setup` once, then `npm run local:fleet`, in `petcare-backend`).
 - `npm run single` also writes `dist/vetixa-fleet.html`, the whole app in one file.
 
 `assets/fleet.js` is build output that is committed because `index.html` loads it. Never edit it by hand; rebuild.
@@ -16,7 +18,9 @@ Design prototype of Fleet, the internal console the Vetixa team uses to set up, 
 - Each feature is `src/features/<name>/{domain,application,infrastructure,ui}`.
 - Dependencies point inward: `ui → application → domain`, and `application → infrastructure`.
 - `domain/` is plain functions: no React, no data access.
-- `infrastructure/<name>.repository.js` is the only place data comes from. It is mock data today.
+- `infrastructure/<name>.repository.js` is the only place data comes from. A wired feature's repository calls the admin API through `src/shared/infrastructure/adminApi.js` and keeps its sample data in `<name>.sample.js` beside it; an unwired feature's repository is sample data only.
+- Api mode never shows sample data in place of real data. If the API fails, show the error and a retry.
+- The admin API's contract is `src/graphql/fleet.schema.gql` in `petcare-backend`. `test/fixtures/fleet.schema.gql` is a copy the tests check every query against: when the backend file changes, copy it again.
 - `ui/` reads only from the feature's `use<Name>()` hook.
 - A feature never imports another feature. Shared code goes in `src/shared/`.
 - Pages import UI pieces from `src/shared/ui/index.js` only.
