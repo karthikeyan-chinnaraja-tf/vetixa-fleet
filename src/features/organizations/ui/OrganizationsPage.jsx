@@ -64,7 +64,7 @@ function ManagePanel({row, actions, remote, onClose}) {
         <div style={{display: "flex", alignItems: "flex-end", gap: 10, flexWrap: "wrap"}}>
           <div style={{width: 260, maxWidth: "100%"}}>
             <ChoiceField id={`ring-${row.id}`} label="Migration ring" value={ring} onChange={v => { setRing(v); ringChange.reset(); }}
-              options={RINGS.map(r => ({value: String(r), label: `Ring ${r}: ${RING_NOTE[r]}`}))}/>
+              options={RINGS.map(r => ({value: String(r), label: `Ring ${r} (${RING_NOTE[r]})`}))}/>
           </div>
           <button style={{...btnSm, ...(ringOff ? btnOff : null)}} disabled={ringOff} onClick={() => ringChange.run(row, Number(ring))}>{ringChange.status === "running" ? "Saving…" : "Save ring"}</button>
           {ringChange.status === "done" && <DoneLine>Ring {row.ring} saved.</DoneLine>}

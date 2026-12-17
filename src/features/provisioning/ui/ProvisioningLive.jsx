@@ -27,7 +27,7 @@ function NewOrganization({onCreated}) {
         <TextField id="np-owner" label="Owner's name" value={form.ownerName} onChange={set("ownerName")} placeholder="Dr. Sneha Iyer" problem={shown("ownerName")}/>
         <TextField id="np-email" label="Owner's email" type="email" value={form.ownerEmail} onChange={set("ownerEmail")} placeholder="sneha@brightwater.in" problem={shown("ownerEmail")}
           hint="Becomes the owner's sign-in to the clinic app."/>
-        <ChoiceField id="np-ring" label="Migration ring" value={form.ring} onChange={set("ring")} options={RINGS.map(r => ({value: String(r), label: `Ring ${r}: ${RING_NOTE[r]}`}))}/>
+        <ChoiceField id="np-ring" label="Migration ring" value={form.ring} onChange={set("ring")} options={RINGS.map(r => ({value: String(r), label: `Ring ${r} (${RING_NOTE[r]})`}))}/>
       </div>
       <div style={{padding: "0 12px 10px", display: "flex", flexDirection: "column", gap: 8}}>
         {change.status === "error" && <ActionProblem error={change.error}/>}

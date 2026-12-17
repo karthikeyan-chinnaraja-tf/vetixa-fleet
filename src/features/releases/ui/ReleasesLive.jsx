@@ -2,11 +2,11 @@
 import React from "react";
 import {C, FI, Pill, Code, Card, CardHead, Mono, btnSm, KpiStrip, Rows, Two, RuleList, NoteBox, ReasonForm, DoneLine, RoleLine, OperationRows} from "../../../shared/ui/index.js";
 import {formatDateTime, timeAgo} from "../../../shared/domain/time.js";
-import {orgStatus, operationStatus, RING_NOTE, RUNNER_NOTE} from "../../../shared/domain/tenancy.js";
+import {orgStatus, operationStatus, RUNNER_NOTE} from "../../../shared/domain/tenancy.js";
 import {useMigrationOperations, useMigrationPermissions, useRunRing, useRefreshMigrations} from "../application/useReleases.js";
 import {ringState, canRunRing, schemaState, schemaRowTone, migrationKpis} from "../domain/releases.rules.js";
 
-const RING_GRID = "70px 96px minmax(160px,1fr) 110px";
+const RING_GRID = "104px 96px minmax(160px,1fr) 110px";
 const SCHEMA_GRID = "minmax(150px,1.3fr) 44px 92px 96px 84px minmax(110px,0.9fr)";
 
 function Rings({m, can, onQueued}) {
@@ -51,7 +51,7 @@ function Schemas({m}) {
             const st = schemaState(s);
             const org = orgStatus(s.status);
             return [
-              <Two a={s.organization} b={s.schema} mono/>,
+              <div style={{minWidth: 0}}><div className="fl-nw" style={{fontSize: 12, fontWeight: 600}}>{s.organization}</div><span className="fl-nw" style={{display: "block"}}><Mono size={10} color={C.muted}>{s.schema}</Mono></span></div>,
               <Mono size={11.5}>{s.ring}</Mono>,
               <Pill tone={st.tone}>{st.label}</Pill>,
               <div style={{textAlign: "right"}}><Mono size={11.5}>{s.applied}/{m.filesTotal}</Mono>{s.pending > 0 && <div style={{fontSize: 10.5, color: C.rust}}>{s.pending} pending</div>}</div>,
@@ -75,7 +75,7 @@ function HowItRuns() {
     <Card>
       <CardHead icon="list" title="How migrations run" caption="Rings, one schema at a time"/>
       <RuleList rules={[
-        `Ring 0: ${RING_NOTE[0].toLowerCase()}. Ring 1 next. Ring 2 last.`,
+        "Ring 0 receives a migration first, ring 1 next, ring 2 last. A new organization starts in ring 2.",
         "A ring is refused while an organization in an earlier ring is behind.",
         "Each schema is migrated in its own transaction, so one failure leaves the others as they were.",
         "The background runner picks up queued migrations every 5 minutes on a deployed stage, every 3 seconds on a local API.",

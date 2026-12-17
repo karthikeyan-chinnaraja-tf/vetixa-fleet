@@ -1,11 +1,11 @@
 // tenancy.js — words for the admin API's tenancy values: organization status, rings, operations, approvals.
 export const RINGS = [0, 1, 2];
-export const RING_NOTE = {0: "Receives a migration first", 1: "Second", 2: "Last, and the default for a new organization"};
+export const RING_NOTE = {0: "first", 1: "second", 2: "last, the default"};
 export const ringLabel = ring => (typeof ring === "number" ? `Ring ${ring}` : "No ring");
 
 export const ORG_STATUS = {
   LIVE: {tone: "ok", label: "Live"},
-  PROVISIONING: {tone: "info", label: "Setting up"},
+  PROVISIONING: {tone: "info", label: "Onboarding"},
   SUSPENDED: {tone: "warn", label: "Suspended"},
   DELETED: {tone: "idle", label: "Deleted"},
 };

@@ -1,4 +1,4 @@
-# Fleet — decisions as of 10 Dec 2026
+# Fleet — decisions as of 17 Dec 2026
 
 Replaces the 8 Dec decisions doc where the two differ.
 
@@ -19,7 +19,7 @@ Made after reviewing the design against `petcare-backend` and `petcare-frontend`
 
 - **What an organization is.** A Fleet organization is the backend's `organization` row, one per schema. Clinic groups stay as brands inside an organization and show as a grouping on the clinics tab.
 - **Tenancy.** One schema per organization is confirmed. It is to be written into the backend's `docs/contracts/tenancy.md`, which today describes one schema. Comfortable in the hundreds of organizations; revisit in the thousands.
-- **Fleet roles.** Three: Viewer (reads everything), Ops (provisioning, announcements, support sessions, recording payments) and Engineer (migrations, flags, fleet-wide switches, restore). They live in Fleet's own sign-in and are never added to the clinic app's roles. Suspend, delete, restore and fleet-wide switches need a fresh MFA prompt and a reason. Delete and restore need a second person.
+- **Fleet roles.** Three: Viewer (reads everything), Ops (provisioning, announcements, support sessions, recording payments) and Engineer (migrations, flags, fleet-wide switches, restore). They live in Fleet's own sign-in and are never added to the clinic app's roles. Suspend, delete, restore and fleet-wide switches need a fresh MFA prompt and a reason. Delete and restore need a second person. (Phase 3, as built: suspend and resume need a fresh sign-in; for delete and restore it is the decision that needs one, not the request.)
 - **Organization owner.** The owner is the global `PLATFORM_ADMIN` inside its own schema. Vetixa staff hold no clinic-app role. This changes what `PLATFORM_ADMIN` means in the backend's `roles.md`; fields that are truly platform-wide move to the admin API.
 - **Support access.** Vetixa staff use Fleet's time-boxed, read-only, logged sessions, built as targeted lookups inside Fleet and not as a sign-in to the clinic app. The clinic `SUPPORT` role stays, as the clinic's own help-desk staff.
 - **Offline changes the server would refuse.** Drain, then enforce: the server accepts a device's queued changes until that device has synced once after a restriction began, then refuses new ones. A version below the minimum updates first, then syncs. Changes refused repeatedly show in Fleet for support to resolve.
@@ -106,6 +106,50 @@ Times and layout
 
 - **Times** show as "time ago" with the exact time on hover, and dates in the viewer's time zone, using the phase 1 helpers.
 - **State is the second column** in the device and job tables, so it stays in view when a narrow window makes the table scroll inside its card.
+
+## Phase 3: running organizations on the admin API (17 Dec 2026)
+
+Provisioning, Migrations, Backups and a new Approvals page read the Fleet admin API, and Organizations gains the ring, the owner and the changes made to one organization. That makes fourteen wired screens, and every query and mutation in the contract is used. The screens were built against fixtures shaped like the contract and then run in a browser against the local admin API: a ring changed and set back, a test organization provisioned, built by the runner and its owner invited, and the three roles checked. Deleting, suspending, restoring and deciding an approval were run only against the fixtures. Nothing has run against a deployed stage. The points below are assumptions until the team confirms them.
+
+Who may do what
+
+- **Roles mirror the API's handler map.** Viewer reads everything. Ops and Engineer provision, retry a build, invite the owner, mark live, suspend and resume. Only an Engineer sets the ring, runs migrations, asks for a deletion or a restore, and decides one. Fleet keeps a copy of that map (`shared/domain/fleetRoles.js`); the API stays the authority and its refusal is shown with its reason.
+- **A button the role cannot use is not drawn.** One line says what the role does not allow, so a missing button is not a mystery. Sample mode changes nothing, so it shows no change buttons.
+- **"Manage" on Organizations** appears only on a row the person can change: for Ops that is a live or suspended organization (suspend or resume); an organization being set up has nothing for Ops to change there.
+- **Fresh sign-in.** Suspend, resume, running migrations and deciding an approval need a sign-in from the last 15 minutes. Asking for a deletion or a restore does not. An older session gets "Sign in again to do this" and nothing changes. With Cognito, whether signing out and in again gives a new sign-in time depends on the Hosted UI's own session; unverified.
+- **Reasons are at least 10 characters**, trimmed, as the API checks. The send button stays off until the reason is long enough. A decision's note is optional.
+
+Organizations
+
+- **Words.** `PROVISIONING` keeps its phase 1 label "Onboarding". `DELETED` reads "Deleted", with a line saying sign-ins no longer work and the data is kept.
+- **Suspended is recorded, not enforced.** A suspended row says when and why, and that the clinic app does not refuse a suspended organization yet.
+- **A change replaces its row** with what the API answered, so the page does not reload and the line saying what happened stays.
+
+Provisioning
+
+- **The form** asks for what the API takes: name, code, owner's name, owner's email and ring (ring 2 by default). The code is checked as the API checks it and shows the schema name it gives (`org_<code>`). The owner creates the first clinic in the clinic app; Fleet does not.
+- **The page opens on the first organization still being set up**, with a picker for the others. The operations list shows schema builds first, with a switch to migrations or both.
+- **The temporary password** is shown once, with a copy button and a warning that it will not be shown again. It lives only in the open page until "I have passed it on" or another organization is picked; it is never stored. Nobody emails it: the API suppresses Cognito's own message, so the page says to pass it on.
+- **Go-live gates.** Required: schema built, owner invited, owner signed in, first clinic. Advice only: a device reported in, a backup exists, medicines loaded. "Mark live" is shown for an organization being set up and is off until the required gates pass. This replaces "An org is Live only when all seven go-live gates are met" below.
+- **The background runner** picks up queued work every 5 minutes on a deployed stage and every 3 seconds on a local API; the pages say so where work is queued.
+
+Migrations
+
+- **By ring.** Ring 0 first, ring 2 last. A ring with an organization behind in an earlier ring shows the API's reason and no run button. Running a ring needs a reason and queues one migration per organization behind.
+- **A schema's state** follows its newest migration first (failed, queued, running), then whether files are pending. A baseline schema is tagged.
+
+Backups
+
+- **Backups are taken by hand** (`npm run org:backup` in `petcare-backend`). A scheduled nightly backup is not set up yet, and a banner says so. This replaces the nightly dump described below until it exists.
+- **Restore tests** show passed, failed with the number of mismatches, testing, or not tested.
+- **Restoring needs two Engineers and the command line.** An Engineer asks to restore a finished backup; a different Engineer approves on Approvals; approving lets `npm run org:restore` run it within 24 hours. Fleet does not restore anything itself and cannot download a backup.
+
+Approvals
+
+- **A new page, `#approvals`, in Governance after Audit and access.** It lists the 100 newest requests and filters them by status on the page, so the chips can count.
+- **Deleting keeps the data.** Approving a deletion carries it out at once: the status becomes Deleted, sign-ins stop working, and the schema is kept until someone purges it by hand.
+- **The person who asked never decides.** Their own request says it is waiting for another Engineer. A request nobody decides within 24 hours expires.
+- **A deletion can be asked for from Approvals or from the organization's row on Organizations.** A restore is asked for on Backups, because it needs a backup.
 
 ## Tenancy and database
 

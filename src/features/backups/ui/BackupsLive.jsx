@@ -18,7 +18,7 @@ function Overview({orgs, selected, onSelect}) {
       {orgs.length === 0
         ? <div style={{padding: "12px 14px", fontSize: 12, color: C.muted}}>No organization holds data yet.</div>
         : <Rows grid={OV_GRID} gap={10} items={orgs} keyOf={o => o.organizationId}
-          cols={[{label: "Organization"}, {label: "Status"}, {label: "Newest backup"}, {label: "Last good"}, {label: "Restore test passed"}, {label: "", right: true}]}
+          cols={[{label: "Organization"}, {label: "Status"}, {label: "Newest backup"}, {label: "Last good"}, {label: "Test passed"}, {label: "", right: true}]}
           tone={o => (o.organizationId === selected ? "on" : overviewRowTone(o))}
           cells={o => {
             const st = orgStatus(o.status);

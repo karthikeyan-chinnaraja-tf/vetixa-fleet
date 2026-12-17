@@ -1,5 +1,5 @@
 // Mounts every route in a DOM and clicks every button once. Catches errors in branches a static render never reaches.
-// Six passes:
+// Seven passes:
 //   sample    every route, with no backend and no config.json: the design prototype
 //   api       every route against a fake admin API that answers from SDL-shaped fixtures (test/fixtures)
 //   empty     the wired routes against an API with no organizations, no jobs, and no release feed or queues to read
