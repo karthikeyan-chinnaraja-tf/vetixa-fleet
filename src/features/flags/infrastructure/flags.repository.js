@@ -15,6 +15,6 @@ export const flagsRepository = {
   create: async input => mapFlag((await adminApi.query(CREATE_FLAG, {input})).createFeatureFlag),
   // change: any of description, defaultEnabled, rolloutRing (-1 stops rings deciding it).
   update: async (key, change) => mapFlag((await adminApi.query(UPDATE_FLAG, {key, change})).updateFeatureFlag),
-  archive: async key => mapFlag((await adminApi.query(ARCHIVE_FLAG, {key})).archiveFeatureFlag, true),
+  archive: async key => mapFlag((await adminApi.query(ARCHIVE_FLAG, {key})).archiveFeatureFlag),
   override: (key, organizationId, enabled, reason) => setFlagOverride(key, organizationId, enabled, reason),
 };

@@ -266,7 +266,7 @@ type FleetAppReleases {
 
 """
 How a device looks from its last report. FAILING: it holds changes it has stopped retrying.
-SILENT: no report for three days. BEHIND: unsent changes and no successful push for an hour.
+SILENT: no report for sync.silentAfterHours (default 72). BEHIND: unsent changes and no successful push for sync.behindAfterMinutes (default 60). Both can differ per organization.
 The thresholds are working values, not agreed policy.
 """
 enum FleetDeviceState {
@@ -731,6 +731,8 @@ type FleetFeatureFlag {
   enabledCount: Int!
   organizationCount: Int!
   overrides: [FleetFlagOverride!]!
+  """Set once archived: the clinic app is no longer sent it, and it cannot change."""
+  archivedAt: AWSDateTime
   createdByEmail: String!
   createdAt: AWSDateTime!
   updatedAt: AWSDateTime!

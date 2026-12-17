@@ -278,7 +278,9 @@ function resolversFor(fx, options) {
     setFlagOverride: ({key, organizationId, enabled, reason}) => {
       const r = reasonOf(reason);
       const f = flagOf(key);
+      if (f.archivedAt) throw refuse("CONFLICT", "An archived flag cannot change.");
       const o = org(organizationId);
+      if (o.status === "DELETED") throw refuse("CONFLICT", "That organization has been deleted.");
       f.overrides = f.overrides.filter(x => x.organizationId !== o.id);
       if (enabled != null) f.overrides.push({organizationId: o.id, organizationName: o.name, enabled, reason: r, setByEmail: fx.me.email, setAt: NOW_ISO()});
       f.overrides.sort((a, b) => a.organizationName.localeCompare(b.organizationName));
