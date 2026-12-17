@@ -10,6 +10,7 @@ import {resolvePreferences, PREFERENCES, ROLES, PERMISSIONS, can} from "../src/f
 import {stateChips, filterOrganizations, organizationTotals, actionsFor, replaceRow} from "../src/features/organizations/domain/organizations.rules.js";
 import {formProblems, formReady, schemaNameFor, defaultOrganization, splitGates, buildSummary, provisioningActions, EMPTY_FORM} from "../src/features/provisioning/domain/provisioning.rules.js";
 import {ringState, canRunRing, schemaState, migrationKpis} from "../src/features/releases/domain/releases.rules.js";
+import {restoreTestState, bytesLabel, overviewRowTone as backupRowTone, backupKpis, canAskRestore, backupKind} from "../src/features/backups/domain/backups.rules.js";
 import {roleAtLeast, canDo, ACTION_ROLE, NEEDS_FRESH_SIGN_IN} from "../src/shared/domain/fleetRoles.js";
 import {reasonProblem, actionProblem, needsFreshSignIn, MIN_REASON} from "../src/shared/domain/actions.js";
 import {orgStatus, operationStatus, approvalStatus, approvalAction, ringLabel} from "../src/shared/domain/tenancy.js";
@@ -112,7 +113,7 @@ test("non-payment: day 30 restricts, nothing is ever read-only, and lateness alo
 });
 
 const DEFERRED = ["dataimport", "health", "incidents", "messages", "support", "adoption", "cost"];
-const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "releases", "audit", "refdata", "appreleases", "settings"];
+const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "releases", "backups", "audit", "refdata", "appreleases", "settings"];
 const menuIds = (mode, active) => menuFor(mode, active).flatMap(g => g.items.map(it => it.id));
 
 test("the seven deferred screens are not in the menu in either mode, and are still known pages", () => {
@@ -464,4 +465,21 @@ test("migrations: a schema's state follows its newest migration first, then what
   assert.equal(schemaState({pending: 0, lastOperation: null}).label, "Current");
   const kpis = migrationKpis({filesTotal: 52, newestFile: "51_x.sql", schemas: [{pending: 0, lastOperation: null}, {pending: 1, lastOperation: {status: "FAILED"}}]});
   assert.deepEqual(kpis.map(k => k.value), ["52", "1", "1", "1"]);
+});
+
+test("backups: restore tests, sizes, and which organizations are marked", () => {
+  assert.equal(restoreTestState(null).label, "Not tested");
+  assert.equal(restoreTestState({status: "PASSED"}).label, "Test passed");
+  assert.equal(restoreTestState({status: "FAILED", mismatches: 2}).label, "Test failed · 2 mismatches");
+  assert.equal(restoreTestState({status: "FAILED", mismatches: null}).label, "Test failed");
+  assert.deepEqual([bytesLabel(429916160), bytesLabel(2048), bytesLabel(null), bytesLabel(2147483648)], ["410.0 MB", "2 KB", "", "2.0 GB"]);
+  assert.deepEqual([backupKind("NIGHTLY"), backupKind("MANUAL"), backupKind("WEEKLY")], ["Nightly", "By hand", "WEEKLY"]);
+  assert.equal(backupRowTone({lastSuccessAt: null, lastBackup: null}), "crit");
+  assert.equal(backupRowTone({lastSuccessAt: "x", lastBackup: {status: "FAILED"}}), "warn");
+  assert.equal(backupRowTone({lastSuccessAt: "x", lastBackup: {status: "SUCCEEDED"}}), null);
+  assert.deepEqual(backupKpis([{lastSuccessAt: null, lastPassedTestAt: null, lastBackup: null}, {lastSuccessAt: "x", lastPassedTestAt: "y", lastBackup: {status: "FAILED"}}]).map(k => k.value), ["2", "1", "1", "1", "1"]);
+  const can = role => action => canDo(role, action);
+  assert.ok(canAskRestore({status: "SUCCEEDED"}, can("ENGINEER")));
+  assert.ok(!canAskRestore({status: "FAILED"}, can("ENGINEER")));
+  assert.ok(!canAskRestore({status: "SUCCEEDED"}, can("OPS")));
 });

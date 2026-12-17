@@ -25,7 +25,7 @@ export const MODULES = [
   {section: "Maintenance", about: "Changes you roll out", short: "Maintain", icon: "rocket", items: [
     item("releases", "Migrations", "rocket", "#releases", {count: 1, accent: "red", ...wired}),
     item("appreleases", "App releases", "monitor", "#app-releases", wired),
-    item("backups", "Backups & restore", "database", "#backups"),
+    item("backups", "Backups & restore", "database", "#backups", wired),
     item("refdata", "Reference data", "layers", "#reference-data", wired),
     item("flags", "Feature flags", "flag", "#flags"),
   ]},

@@ -5,6 +5,7 @@ import {useFixtureApi, useSampleMode} from "./support/withFixtureApi.js";
 import {FIXTURE_ORG} from "./fixtures/fleetFixtures.js";
 import {organizationsRepository} from "../src/features/organizations/infrastructure/organizations.repository.js";
 import {actionProblem} from "../src/shared/domain/actions.js";
+import {backupsRepository} from "../src/features/backups/infrastructure/backups.repository.js";
 import {releasesRepository} from "../src/features/releases/infrastructure/releases.repository.js";
 import {provisioningRepository, toProvisionInput} from "../src/features/provisioning/infrastructure/provisioning.repository.js";
 import {orgDetailRepository} from "../src/features/org-detail/infrastructure/org-detail.repository.js";
@@ -665,4 +666,43 @@ test("migrations: Ops may not run a ring, and an old sign-in is refused", async 
   useFixtureApi({reauth: true});
   const old = await releasesRepository.runRing(0, "Ship the reminder snooze column").then(() => null, e => e);
   assert.deepEqual(old.details, {reason: "REAUTH_REQUIRED"});
+});
+
+test("backups: one row per organization that holds data, with its newest backup and last passed restore test", async () => {
+  useFixtureApi();
+  const page = await backupsRepository.load();
+  assert.equal(page.source, "api");
+  assert.deepEqual(page.orgs.map(o => [o.organization, o.status, o.lastBackup && o.lastBackup.status, o.lastSuccessAt, o.lastPassedTestAt]), [
+    ["Lakeside Veterinary Group", "LIVE", "SUCCEEDED", "2026-12-09T20:01:02.000Z", "2026-12-09T20:09:40.000Z"],
+    ["Peepal Tree Pet Clinic", "SUSPENDED", "FAILED", "2026-09-30T20:00:40.000Z", null],
+  ]);
+  useFixtureApi({empty: true});
+  assert.deepEqual(await backupsRepository.load(), {source: "api", orgs: []});
+  useSampleMode();
+  assert.equal((await backupsRepository.load()).source, "sample");
+});
+
+test("backups: an organization's backups, newest first, with sizes and counts as numbers and missing ones as null", async () => {
+  useFixtureApi();
+  const list = await backupsRepository.backups(FIXTURE_ORG.id);
+  assert.deepEqual(list.map(b => [b.id, b.kind, b.status]), [["b-a1", "MANUAL", "SUCCEEDED"], ["b-a2", "MANUAL", "FAILED"], ["b-a3", "NIGHTLY", "SUCCEEDED"]]);
+  assert.deepEqual([list[0].sizeBytes, list[0].tables, list[0].rows], [429916160, 74, 1284033]);
+  assert.deepEqual(list[0].restoreTest, {id: "rt-a1", status: "PASSED", tables: 74, rows: 1284033, mismatches: 0, error: "", startedAt: "2026-12-09T20:05:00.000Z", finishedAt: "2026-12-09T20:09:40.000Z"});
+  assert.deepEqual([list[1].sizeBytes, list[1].tables, list[1].location, list[1].restoreTest], [null, null, "", null]);
+  assert.match(list[1].error, /statement timeout/);
+  assert.equal(list[2].restoreTest.mismatches, 2);
+});
+
+test("backups: asking to restore needs a finished backup and makes a pending approval", async () => {
+  const api = useFixtureApi();
+  const ORG_C = "8b3f4e5d-6c7b-4081-ac9d-1e2f3a4b5c6d";
+  const failed = await backupsRepository.requestRestore(ORG_C, "b-c1", "Restore the failed one please").then(() => null, e => e);
+  assert.deepEqual([failed.code, failed.message], ["CONFLICT", "Only a finished backup can be restored."]);
+  const approval = await backupsRepository.requestRestore(ORG_C, "b-c2", "The owner wants the September copy");
+  assert.deepEqual([approval.action, approval.status, approval.backupId, approval.organization], ["RESTORE_ORGANIZATION", "PENDING", "b-c2", "Peepal Tree Pet Clinic"]);
+  assert.deepEqual(api.calls.at(-1).variables.input, {action: "RESTORE_ORGANIZATION", organizationId: ORG_C, reason: "The owner wants the September copy", backupId: "b-c2"});
+  const open = await backupsRepository.requestRestore(FIXTURE_ORG.id, "b-a3", "The owner wants the 25 November copy").then(() => null, e => e);
+  assert.deepEqual([open.code, open.message], ["CONFLICT", "There is already an open request for this on that organization."]);
+  useFixtureApi({role: "OPS"});
+  assert.equal((await backupsRepository.requestRestore(ORG_C, "b-c2", "The owner wants it back").then(() => null, e => e)).code, "FORBIDDEN");
 });

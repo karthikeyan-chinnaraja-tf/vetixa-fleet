@@ -19,7 +19,7 @@ import {createFixtureApi, LOCAL_CONFIG} from "../test/support/fixtureApi.js";
 import {FIXTURE_ORG} from "../test/fixtures/fleetFixtures.js";
 
 const SDL = readFileSync("test/fixtures/fleet.schema.gql", "utf8");
-const WIRED = ["overview", "organizations", "provisioning", "releases", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings"];
+const WIRED = ["overview", "organizations", "provisioning", "releases", "backups", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings"];
 const ORG_ROUTES = orgRouteNames(FIXTURE_ORG.slug);
 // An organization that is still being set up: no clinics, no devices, nothing reported.
 const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync"];
@@ -115,6 +115,7 @@ const SHOWS = {
   "organizations": "Lakeside Veterinary Group",
   "provisioning": "relation \"clinic_groups\" does not exist",
   "releases": "Ring 0 is not finished: Lakeside Veterinary Group still behind.",
+  "backups": "pg_dump: error: query was canceled due to statement timeout",
   "sync": "Reception PC",
   "jobs": "Every day at 00:30 UTC",
   "security-events": "Role changed from MANAGER to CLINIC_ADMIN.",
@@ -132,6 +133,7 @@ const SAMPLE_ONLY = {
   "overview": ["Service health", "Data-quality checks", "Recent ops activity", "Harborview Pet Care", "p95"],
   "provisioning": ["Brightwater", "Fernhill", "Alderway", "Draft saved"],
   "releases": ["0148", "org_harborview", "Pause run", "Run next ring"],
+  "backups": ["org_ironwood", "Instance snapshot", "Cross-region copy", "Recovery targets"],
   "sync": ["Server pipeline", "Why pushes were rejected", "Heartbeat contract", "Harborview"],
   "jobs": ["dunning-reminders", "Next up", "What every job must do"],
   "security-events": ["Failed sign-ins by org", "Thresholds", "What Fleet can do to a user", "Lockouts 24h", "Dubai"],
@@ -296,6 +298,25 @@ const CHANGES = [
     await press(host, "Queue 1 migration");
     must(alerts(host).some(a => a.includes("Sign in again to do this")), "does not ask to sign in again");
   }],
+  ["backups: Ops reads backups and is told who asks to restore", {role: "OPS"}, "backups", async host => {
+    must(text(host).includes("Asking to restore needs the Engineer role."), "no role line");
+    must(text(host).includes("A scheduled nightly backup is not set up yet"), "no note that backups are not scheduled");
+    must(!buttonsNamed(host, "Ask to restore…").length, "Ops is offered a restore");
+  }],
+  ["backups: an Engineer asks to restore a finished backup", {}, "backups", async (host, api) => {
+    must(buttonsNamed(host, "Ask to restore…").length === 2, "only finished backups may be restored");
+    await press(host, "Ask to restore…");
+    await fill(host, "#restore-b-a1-reason", "A bulk import overwrote patient records");
+    await press(host, "Ask a second Engineer");
+    const sent = mutationsSent(api).find(c => /requestApproval/.test(c.query));
+    must(sent && sent.variables.input.backupId === "b-a1" && sent.variables.input.action === "RESTORE_ORGANIZATION", "did not send the request");
+    must(alerts(host).some(a => a.includes("There is already an open request")), "the second request for the same organization is not refused");
+    await press(host, "Show", 0);
+    await press(host, "Ask to restore…");
+    await fill(host, "#restore-b-c2-reason", "The owner wants the September copy back");
+    await press(host, "Ask a second Engineer");
+    must(text(host).includes("Restore of Peepal Tree Pet Clinic requested."), "does not say it was requested");
+  }],
   ["organizations: an Engineer moves a ring and back", {}, "organizations", async (host, api) => {
     await press(host, "Manage");
     await fill(host, 'select[id^="ring-"]', "2");
@@ -337,7 +358,7 @@ async function main() {
   api = await startApi({empty: true});
   const EMPTY_SHOWS = {
     "overview": "The queues could not be read, so the number of dead-letter messages is unknown.",
-    "organizations": "There are no organizations yet", "provisioning": "No operation has been queued yet.", "releases": "No organization has a built schema yet.", "app-releases": "The release bucket is not readable", "reference-data": "There are no organizations yet",
+    "organizations": "There are no organizations yet", "provisioning": "No operation has been queued yet.", "releases": "No organization has a built schema yet.", "backups": "No organization holds data yet.", "app-releases": "The release bucket is not readable", "reference-data": "There are no organizations yet",
     "sync": "The local API has no queues to read.", "jobs": "The admin API reports no scheduled jobs.", "security-events": "There are no organizations yet",
     "audit": "Nobody is on the team yet", "console-settings": "Nobody is on the team yet",
   };
@@ -360,7 +381,7 @@ async function main() {
     ["jobs", ["jobRuns"], "reminder-due-scan"],
     ["security-events", ["securitySummary"], "Role changed from MANAGER to CLINIC_ADMIN."], ["security-events", ["securityEvents"], "Events in 24 hours"],
     ["provisioning", ["provisioning"], "Build schema"], ["provisioning", ["operations"], "Required"],
-    ["releases", ["operations"], "Schema versions"],
+    ["releases", ["operations"], "Schema versions"], ["backups", ["backups"], "Peepal Tree Pet Clinic"],
     ["app-releases", ["overview"], "5.2.1"], ["app-releases", ["appReleases"], "The fixture API was told to fail appReleases"],
   ];
   for (const [name, failOnly, kept] of PARTIAL) {
