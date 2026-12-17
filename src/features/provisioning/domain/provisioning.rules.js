@@ -54,7 +54,8 @@ export function provisioningActions(p, can) {
   const op = p.operation;
   return {
     retry: open && !o.schemaReady && !!op && op.status === "FAILED" && can("retryProvisioning"),
-    invite: open && o.schemaReady && !!o.owner && can("inviteOwner"),
+    // A live owner resets their own password from the sign-in page; the API refuses it here.
+    invite: o.status === "PROVISIONING" && o.schemaReady && !!o.owner && can("inviteOwner"),
     markLive: p.canGoLive && can("markLive"),
     readOnly: !can("inviteOwner"),
   };

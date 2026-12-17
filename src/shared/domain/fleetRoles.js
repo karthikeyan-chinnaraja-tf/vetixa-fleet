@@ -20,4 +20,4 @@ export const ACTION_ROLE = {
 };
 export const canDo = (role, action) => !!ACTION_ROLE[action] && roleAtLeast(role, ACTION_ROLE[action]);
 // These answer FORBIDDEN with details.reason REAUTH_REQUIRED when the sign-in is older than 15 minutes.
-export const NEEDS_FRESH_SIGN_IN = ["suspend", "resume", "runMigrations", "decideApproval"];
+export const NEEDS_FRESH_SIGN_IN = ["suspend", "resume", "runMigrations", "requestApproval", "decideApproval"];

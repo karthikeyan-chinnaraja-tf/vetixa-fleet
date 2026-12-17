@@ -25,7 +25,7 @@ const MUTATION_ROLE = {
   savePreferences: "VIEWER", provisionOrganization: "OPS", retryProvisioning: "OPS", inviteOrganizationOwner: "OPS", markOrganizationLive: "OPS",
   setOrganizationRing: "ENGINEER", suspendOrganization: "OPS", resumeOrganization: "OPS", runMigrations: "ENGINEER", requestApproval: "ENGINEER", decideApproval: "ENGINEER",
 };
-const FRESH = ["suspendOrganization", "resumeOrganization", "runMigrations", "decideApproval"];
+const FRESH = ["suspendOrganization", "resumeOrganization", "runMigrations", "requestApproval", "decideApproval"];
 const RANK = {VIEWER: 1, OPS: 2, ENGINEER: 3};
 const reasonOf = reason => {
   const r = String(reason || "").trim();
@@ -109,6 +109,7 @@ function resolversFor(fx, options) {
     inviteOrganizationOwner: ({organizationId}) => {
       const o = org(organizationId);
       if (!o.schemaReady) throw refuse("CONFLICT", "Its schema has not been built yet.");
+      if (o.status !== "PROVISIONING") throw refuse("CONFLICT", "The owner of a live organization resets their own password from the sign-in page.");
       if (!o.ownerEmail) throw refuse("CONFLICT", "That organization has no owner email on record.");
       const gates = (fx.provisioning[organizationId] || {gates: []}).gates;
       for (const g of gates) if (g.id === "owner-invited") g.passed = true;

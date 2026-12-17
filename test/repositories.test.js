@@ -609,12 +609,14 @@ test("provisioning: retry queues a new build; an Ops person may, a Viewer may no
 });
 
 test("provisioning: inviting the owner answers the temporary password once; going live needs the required gates", async () => {
-  useFixtureApi();
-  assert.deepEqual(await provisioningRepository.inviteOwner(FIXTURE_ORG.id), {organizationId: FIXTURE_ORG.id, email: "owner@lakeside.test", password: "Fx7!tempPass-2026"});
+  const api = useFixtureApi();
+  assert.equal((await provisioningRepository.inviteOwner(FIXTURE_ORG.id).then(() => null, e => e)).code, "CONFLICT", "a live owner resets their own password");
   assert.equal((await provisioningRepository.inviteOwner(ORG_B).then(() => null, e => e)).code, "CONFLICT", "no owner before the schema is built");
   const refused = await provisioningRepository.markLive(ORG_B).then(() => null, e => e);
   assert.equal(refused.code, "CONFLICT");
   assert.match(refused.message, /Not ready to go live: Schema built; Owner invited; Owner has signed in; First clinic created/);
+  api.fixtures.organizations.find(o => o.id === ORG_B).schemaReady = true;
+  assert.deepEqual(await provisioningRepository.inviteOwner(ORG_B), {organizationId: ORG_B, email: "dr.rao@northgate.test", password: "Fx7!tempPass-2026"});
 });
 
 test("operations: most recent first, 25 at a time, filtered by kind", async () => {

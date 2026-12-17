@@ -272,9 +272,17 @@ const CHANGES = [
     must(text(host).includes("Waiting for the background runner."), "does not show the queued build");
     must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
   }],
-  ["provisioning: inviting the owner shows the password once", {}, "provisioning", async host => {
+  ["provisioning: a live organization's owner is not re-invited", {}, "provisioning", async host => {
     await fill(host, "#pv-org", "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b");
-    await press(host, "Issue a new temporary password");
+    must(!buttonsNamed(host, "Issue a new temporary password").length && !buttonsNamed(host, "Invite the owner").length, "a live owner can be re-invited");
+    must(text(host).includes("resets their own password from the sign-in page"), "does not say how a live owner gets back in");
+  }],
+  ["provisioning: inviting the owner shows the password once", {}, "provisioning", async (host, api) => {
+    const northGate = api.fixtures.organizations.find(o => o.code === "NORTH-GATE");
+    northGate.schemaReady = true;
+    await fill(host, "#pv-org", "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b");
+    await fill(host, "#pv-org", northGate.id);
+    await press(host, "Invite the owner");
     must(text(host).includes("Fx7!tempPass-2026"), "the password is not shown");
     must(text(host).includes("It will not be shown again."), "no warning that it is shown once");
     await press(host, "I have passed it on");

@@ -369,7 +369,7 @@ test("roles: each change has the role the admin API's handler map gives it", () 
   assert.deepEqual(Object.entries(ACTION_ROLE).filter(([, r]) => r === "ENGINEER").map(([a]) => a).sort(), ["decideApproval", "requestApproval", "runMigrations", "setRing"]);
   assert.ok(canDo("OPS", "suspend") && !canDo("OPS", "setRing") && !canDo("VIEWER", "provision") && canDo("ENGINEER", "decideApproval"));
   assert.equal(canDo("ENGINEER", "dropEverything"), false);
-  assert.deepEqual(NEEDS_FRESH_SIGN_IN, ["suspend", "resume", "runMigrations", "decideApproval"]);
+  assert.deepEqual(NEEDS_FRESH_SIGN_IN, ["suspend", "resume", "runMigrations", "requestApproval", "decideApproval"]);
 });
 
 test("a reason is at least 10 characters once trimmed", () => {
@@ -443,6 +443,7 @@ test("provisioning: the build in words, and what each role may do to it", () => 
   const ready = {organization: {...org, schemaReady: true}, operation: {status: "SUCCEEDED"}, filesTotal: 52, gates: [], canGoLive: true};
   assert.deepEqual(provisioningActions(ready, can("ENGINEER")), {retry: false, invite: true, markLive: true, readOnly: false});
   assert.equal(provisioningActions({...ready, organization: {...ready.organization, owner: ""}}, can("OPS")).invite, false, "no owner email, no invite");
+  assert.equal(provisioningActions({...ready, organization: {...ready.organization, status: "LIVE"}}, can("ENGINEER")).invite, false, "a live owner resets their own password");
   const gates = splitGates([{required: true, passed: true}, {required: true, passed: false}, {required: false, passed: true}]);
   assert.deepEqual([gates.required.length, gates.requiredPassed, gates.advice.length, gates.advicePassed], [2, 1, 1, 1]);
 });

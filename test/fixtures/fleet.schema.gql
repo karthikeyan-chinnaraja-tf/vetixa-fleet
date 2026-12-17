@@ -747,11 +747,14 @@ type Mutation {
   provisionOrganization(input: FleetProvisionInput!): FleetProvisioning!
   """Ops and Engineer. Only after a failed build; the half-built schema is dropped and built again."""
   retryProvisioning(organizationId: ID!): FleetProvisioning!
-  """Ops and Engineer. Creates the owner's sign-in, or issues a new temporary password."""
+  """
+  Ops and Engineer, while the organization is being set up. Creates the owner's sign-in, or issues a
+  new temporary password. Once live, the owner resets their own password from the sign-in page.
+  """
   inviteOrganizationOwner(organizationId: ID!): FleetOwnerInvite!
   """Ops and Engineer. Refused while a required go-live gate has not passed."""
   markOrganizationLive(organizationId: ID!): FleetOrganization!
-  """Engineer."""
+  """Engineer. Refused for a deleted organization."""
   setOrganizationRing(organizationId: ID!, ring: Int!): FleetOrganization!
   """Ops and Engineer, fresh sign-in."""
   suspendOrganization(organizationId: ID!, reason: String!): FleetOrganization!
@@ -762,7 +765,7 @@ type Mutation {
   Refused while an organization of an earlier ring is behind.
   """
   runMigrations(ring: Int!, reason: String!): [FleetOperation!]!
-  """Engineer."""
+  """Engineer, fresh sign-in, a reason."""
   requestApproval(input: FleetApprovalInput!): FleetApproval!
   """
   Engineer, fresh sign-in, and never the person who made the request. Approving a deletion

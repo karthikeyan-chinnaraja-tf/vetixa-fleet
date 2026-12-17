@@ -127,6 +127,7 @@ function Gates({p, can, onInvited, onLive}) {
         {!actions.readOnly && o.status === "PROVISIONING" && !p.canGoLive && <div style={{fontSize: 11, color: C.muted}}>Mark live opens once every required gate has passed.</div>}
         {!actions.readOnly && !o.owner && o.status !== "DELETED" && <div style={{fontSize: 11, color: C.muted}}>There is no owner email on record, so Fleet cannot invite an owner.</div>}
         {!actions.readOnly && o.owner && !o.schemaReady && <div style={{fontSize: 11, color: C.muted}}>The owner can be invited once the schema is built.</div>}
+        {!actions.readOnly && o.status === "LIVE" && <div style={{fontSize: 11, color: C.muted}}>The owner of a live organization resets their own password from the sign-in page.</div>}
         {actions.invite && <div style={{fontSize: 11, color: C.muted, lineHeight: 1.45}}>Inviting creates the owner's sign-in for {o.owner} with a temporary password. Nobody emails it: pass it to the owner yourself.</div>}
         {invite.status === "error" && <ActionProblem error={invite.error}/>}
         {live.status === "error" && <ActionProblem error={live.error}/>}
