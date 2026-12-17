@@ -23,7 +23,7 @@ const WIRED = ["overview", "organizations", "provisioning", "releases", "backups
   "flags", "configuration", "announcements", "data-requests", "subscriptions", "billing", "usage"];
 const ORG_ROUTES = orgRouteNames(FIXTURE_ORG.slug);
 // An organization that is still being set up: no clinics, no devices, nothing reported.
-const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync"];
+const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync", "org-northgate-usage", "org-northgate-subscription"];
 const API_ROUTES = [...ROUTE_NAMES.filter(n => !n.startsWith("org-")), ...ORG_ROUTES, ...NEW_ORG_ROUTES];
 const WIRED_ROUTES = [...WIRED, ...ORG_ROUTES];
 const isWired = name => WIRED.includes(name) || name.startsWith("org-");
@@ -135,9 +135,12 @@ const SHOWS = {
   [ORG_ROUTES[0]]: "org_lakeside",
   "org-northgate": "org_north_gate",
   "org-northgate-sync": "No device in this organization has reported yet.",
+  "org-northgate-usage": "Nothing to count until this organization's schema is built.",
+  "org-northgate-subscription": "No invoice has been recorded for this organization.",
 };
 const ORG_TAB_SHOWS = {clinics: "Lakeside Exotics Kochi", audit: "The owner says a vaccination reminder never went out", sync: "ROW_VERSION_STALE",
-  flags: "Trial agreed with the owner in writing", config: "A 24-hour hospital; we want to hear within a day"};
+  flags: "Trial agreed with the owner in writing", config: "A 24-hour hospital; we want to hear within a day",
+  subscription: "VX/26-27/0042", usage: "2.5 GB"};
 const orgTabShows = name => ORG_TAB_SHOWS[name.split("-").pop()] || "Lakeside Veterinary Group";
 // Text that must never reach a page that reads the API: the sample numbers of the design.
 const SAMPLE_ONLY = {
@@ -157,6 +160,8 @@ const SAMPLE_ONLY = {
   "billing": ["UPI AutoPay", "Debit failed", "Coming up", "Record and send receipt", "VX/26-27/0412", "Send reminder"],
   "subscriptions": ["Recurring revenue", "Sunrise Animal Clinics", "Past due or worse", "Annual cycle from 02 Jan", "Switch to annual"],
   "audit": ["Arrives in a later phase", "Cedar & Paw", "last 7 days"],
+  [`org-${FIXTURE_ORG.slug}-subscription`]: ["Switch to annual", "Cancel at period end", "Granted free", "Arrives in a later phase"],
+  [`org-${FIXTURE_ORG.slug}-usage`]: ["Top-ups and overrides", "Last 6 months", "Billing cycle", "Arrives in a later phase"],
 };
 
 // Loads a page, makes one query fail, clicks the first "Load more" whose list that query feeds, and checks that
@@ -732,6 +737,40 @@ const CHANGES = [
     must(api.calls.length > before, "Count again did not ask the API");
     must(!mutationsSent(api).length && !alerts(host).length, "usage changed something or shows an error");
   }],
+  ["organization subscription: a Viewer reads its standing and invoices and changes nothing", {role: "VIEWER"}, "org-peepaltree-subscription", async host => {
+    must(text(host).includes("Changing the subscription and recording or changing an invoice need the Ops or Engineer role."), "no role line");
+    must(text(host).includes("for an unpaid invoice: no new staff invites, no new clinics, no SMS."), "the restriction is not explained");
+    must(text(host).includes("The clinic app is read only once each device has sent the changes it queued."), "suspension is not explained");
+    must(!buttonsNamed(host, "Change…").length && !buttonsNamed(host, "Record the invoice").length, "a Viewer is offered a change");
+  }],
+  ["organization subscription: Ops changes the price and records an invoice for this organization", {role: "OPS"}, `org-${FIXTURE_ORG.slug}-subscription`, async (host, api) => {
+    await press(host, "Change…");
+    must(host.querySelector("#org-sub-price").value === "1500.00", "the change does not start from the price it has");
+    await fill(host, "#org-sub-price", "1750");
+    await press(host, "Save the subscription");
+    must(api.fixtures.subscriptions[0].pricePerClinicPaise === 175000 && text(host).includes("Saved: ₹1,750.00 per clinic, ₹5,250.00 a month before tax today."), "the price did not change");
+    must(!host.querySelector("#org-inv-org"), "the organization can be chosen on its own tab");
+    must(text(host).includes("3 clinics are active today."), "the form does not say how many clinics are active");
+    await fill(host, "#org-inv-number", "UI-TEST-0200");
+    await fill(host, "#org-inv-from", "2026-12-01");
+    await fill(host, "#org-inv-to", "2026-12-31");
+    await fill(host, "#org-inv-clinics", "3");
+    await fill(host, "#org-inv-amount", "5250");
+    await fill(host, "#org-inv-tax", "945");
+    await fill(host, "#org-inv-issued", "2026-12-17");
+    await fill(host, "#org-inv-due", "2099-01-01");
+    await press(host, "Record the invoice");
+    const sent = mutationsSent(api).find(c => /recordInvoice/.test(c.query));
+    must(sent && sent.variables.input.organizationId === FIXTURE_ORG.id, "did not record the invoice for this organization");
+    must(text(host).includes("UI-TEST-0200") && text(host).includes("UI-TEST-0200 recorded for Lakeside Veterinary Group"), "the new invoice is not listed");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["organization usage: counted for this organization, with nothing limited", {}, `org-${FIXTURE_ORG.slug}-usage`, async (host, api) => {
+    must(text(host).includes("412") && text(host).includes("Quotas and plan limits are future scope"), "the counts or the note are missing");
+    const before = api.calls.length;
+    await press(host, "Count again");
+    must(api.calls.length > before && api.calls.at(-1).variables.organizationId === FIXTURE_ORG.id, "did not count again");
+  }],
 ];
 
 async function main() {
@@ -799,6 +838,7 @@ async function main() {
     ["announcements", ["organizations"], "Maintenance on Saturday night"], ["data-requests", ["organizations"], "DR-0003"],
     ["audit", ["supportSessions"], "Clinic audit log"], [`org-${FIXTURE_ORG.slug}-audit`, ["supportSessions"], "Audit log"],
     [`org-${FIXTURE_ORG.slug}-flags`, ["featureFlags"], "Lakeside Veterinary Group"], [`org-${FIXTURE_ORG.slug}-config`, ["settings"], "Lakeside Veterinary Group"],
+    [`org-${FIXTURE_ORG.slug}-subscription`, ["invoices"], "Agreed on a call with the owner in March"], [`org-${FIXTURE_ORG.slug}-subscription`, ["billing"], "VX/26-27/0042"],
     ["billing", ["invoices"], "Open invoices"], ["billing", ["billing"], "VX/26-27/0042"], ["usage", ["usage"], "2.5 GB"],
   ];
   for (const [name, failOnly, kept] of PARTIAL) {

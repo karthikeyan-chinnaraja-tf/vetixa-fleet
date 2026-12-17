@@ -1125,3 +1125,19 @@ test("usage: one row per built organization that is not deleted, counted now; on
   assert.equal(sample.source, "sample");
   assert.ok(sample.rows.length > 0 && sample.TOPUPS.length > 0);
 });
+
+test("organization tabs: this organization's standing, invoices and usage; a deleted one has no standing", async () => {
+  const api = useFixtureApi({role: "OPS"});
+  const standing = await orgDetailRepository.standing(ORG_C);
+  assert.deepEqual([standing.organization, standing.restrictedSince, standing.subscription.pricePerClinicPaise], ["Peepal Tree Pet Clinic", dayFrom(-45), 120000]);
+  const invoices = await orgDetailRepository.invoices(ORG_A);
+  assert.deepEqual(api.calls.at(-1).variables, {organizationId: ORG_A});
+  assert.deepEqual(invoices.map(i => i.number), ["VX/26-27/0042", "VX/26-27/0031", "VX/26-27/0019"]);
+  assert.equal((await orgDetailRepository.usage(ORG_A)).emails, 412);
+  const sub = await orgDetailRepository.setSubscription(ORG_A, {pricePerClinicPaise: 175000, startsOn: "2027-01-01", trialEndsOn: null});
+  assert.deepEqual([sub.pricePerClinicPaise, sub.monthlyAmountPaise], [175000, 525000]);
+  const made = await orgDetailRepository.recordInvoice({organizationId: ORG_A, number: "UI-TEST-0100", periodStart: "2026-12-01", periodEnd: "2026-12-31", clinicCount: 3, amountPaise: 525000, taxPaise: 94500, issuedOn: dayFrom(0), dueOn: dayFrom(10)});
+  assert.equal((await orgDetailRepository.changeInvoice("void", made.id, "Recorded against the wrong month")).status, "VOID");
+  api.fixtures.organizations[2].status = "DELETED";
+  assert.equal(await orgDetailRepository.standing(ORG_C), null);
+});

@@ -21,8 +21,8 @@ export const configCounts = sections => {
   return {total: rows.length, override: n("override"), own: n("own"), owner: n("owner"), plan: n("plan"), default: n("default")};
 };
 
-// Tabs that read the admin API. The others have no API yet.
-export const WIRED_TABS = ["overview", "clinics", "sync", "config", "flags", "audit"];
+// Tabs that read the admin API: all of them.
+export const WIRED_TABS = ["overview", "clinics", "sync", "subscription", "config", "flags", "usage", "audit"];
 
 // This organization's flags, each with what it gets and why. Archived flags are not sent, so they are not listed.
 export const orgFlags = (flags, org) => flags.filter(f => !f.archived).map(f => ({flag: f, ...resolveFlag(f, org)}));

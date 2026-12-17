@@ -1,7 +1,6 @@
 // useBilling.js — the page's use cases: where each organization stands, the invoices with the filters the viewer set,
 // recording an invoice and changing an issued one. Sample mode prices the earlier plan design instead.
-import React from "react";
-import {useRemote} from "../../../shared/application/useRemote.js";
+import {useRemote, useLastReady} from "../../../shared/application/useRemote.js";
 import {useAction} from "../../../shared/application/useAction.js";
 import {usePermissions} from "../../../shared/application/permissions.js";
 import {billingRepository} from "../infrastructure/billing.repository.js";
@@ -14,13 +13,7 @@ export const useBilling = () => useRemote(() => billingRepository.load(), []);
 export const useStandings = () => useRemote(() => billingRepository.standings(), []);
 export const useInvoices = filter => useRemote(() => billingRepository.invoices(filter), [filter.organizationId, filter.status]);
 export const useBillingPermissions = usePermissions;
-
-// What a remote last loaded, kept while it loads again, so a form that reads it is not cleared by a reload.
-export function useLastReady(remote) {
-  const last = React.useRef(null);
-  if (remote.status === "ready") last.current = remote.data;
-  return last.current;
-}
+export {useLastReady};
 
 // A change answers with the invoice; the standings are read again, since paying or moving one can lift a restriction.
 export const useRecordInvoice = (invoices, standings, filter) => useAction(input => billingRepository.record(input), inv => {

@@ -1,4 +1,5 @@
-// org-detail.repository.js — one organization: its header, clinic groups and clinics, its devices and its audit log.
+// org-detail.repository.js — one organization: its header, clinic groups and clinics, its devices, flags, settings,
+// subscription, invoices, usage and its audit log.
 // The admin API in api mode. In sample mode the same shapes come from org-detail.sample.js.
 import {adminApi, isSampleMode, AdminApiError} from "../../../shared/infrastructure/adminApi.js";
 import {loadOrganizations, mapOrganization, ORGANIZATION_FIELDS} from "../../../shared/infrastructure/organizationsDirectory.js";
@@ -7,6 +8,7 @@ import {loadSyncSummary, loadDevices, loadSyncFailures} from "../../../shared/in
 import {loadSettings, setSettingOverride} from "../../../shared/infrastructure/fleetSettings.js";
 import {loadFlags, setFlagOverride} from "../../../shared/infrastructure/featureFlags.js";
 import {loadSupportSessions} from "../../../shared/infrastructure/supportSessions.js";
+import {loadBilling, loadInvoices, loadUsage, setSubscription, cancelSubscription, recordInvoice, changeInvoice} from "../../../shared/infrastructure/billing.js";
 import {findOrgBySlug} from "../../../shared/domain/orgIdentity.js";
 import {SAMPLE_DETAIL, SAMPLE_BUNDLE} from "./org-detail.sample.js";
 
@@ -61,6 +63,14 @@ export const orgDetailRepository = {
   flags: () => loadFlags(false),
   flagOverride: (key, organizationId, enabled, reason) => setFlagOverride(key, organizationId, enabled, reason),
   settingOverride: (key, organizationId, value, reason) => setSettingOverride(key, organizationId, value, reason),
-  // The tabs the API cannot fill yet read this in sample mode. It is never shown in api mode.
+  // Subscription and usage. A deleted organization has no standing, so that answers null.
+  standing: async organizationId => (await loadBilling()).find(s => s.organizationId === organizationId) || null,
+  invoices: organizationId => loadInvoices({organizationId}),
+  usage: organizationId => loadUsage(organizationId),
+  setSubscription: (organizationId, input) => setSubscription(organizationId, input),
+  cancelSubscription: (organizationId, reason) => cancelSubscription(organizationId, reason),
+  recordInvoice: input => recordInvoice(input),
+  changeInvoice: (kind, id, a, b) => changeInvoice(kind, id, a, b),
+  // The tabs the API cannot fill read this in sample mode. It is never shown in api mode.
   sample: () => SAMPLE_BUNDLE,
 };

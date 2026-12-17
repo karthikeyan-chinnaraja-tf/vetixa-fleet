@@ -199,7 +199,7 @@ test("reference totals and clinic status pills", () => {
   assert.deepEqual(referenceTotals({datasets: [{rows: 5, clinicAdded: 1}, {rows: 7, clinicAdded: 0}], pendingCount: 2}), {datasets: 2, rows: 12, clinicAdded: 1, pending: 2});
   assert.deepEqual([statusTone("ACTIVE"), statusTone("PENDING"), statusTone("INACTIVE"), statusTone("SOMETHING_NEW")], ["ok", "info", "idle", "idle"]);
   assert.deepEqual([statusLabel("PENDING_SETUP"), statusLabel(null)], ["pending setup", "unknown"]);
-  assert.deepEqual(WIRED_TABS, ["overview", "clinics", "sync", "config", "flags", "audit"]);
+  assert.deepEqual(WIRED_TABS, ["overview", "clinics", "sync", "subscription", "config", "flags", "usage", "audit"]);
 });
 
 // ---- Phase 2: telemetry ----

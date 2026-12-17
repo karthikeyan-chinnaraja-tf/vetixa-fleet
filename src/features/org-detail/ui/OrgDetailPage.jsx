@@ -1,8 +1,7 @@
-// OrgDetailPage.jsx — one organization. The header, Overview, Clinics, Devices and sync, Configuration, Flags and
-// Audit read the admin API.
-// The other tabs have no API yet: against a real API they say so, and in sample mode they show the design's sample.
+// OrgDetailPage.jsx — one organization. Against the admin API every tab is real: the header, Overview, Clinics, Devices
+// and sync, Subscription, Configuration, Flags, Usage and Audit. In sample mode each tab shows the design's sample.
 import React from "react";
-import {C, FONT_SANS, FI, Pill, OrgMark, Mono, btnLine, btnTerra, FleetShell, navigate, Remote, LaterPhase} from "../../../shared/ui/index.js";
+import {C, FONT_SANS, FI, Pill, OrgMark, Mono, btnLine, btnTerra, FleetShell, navigate, Remote} from "../../../shared/ui/index.js";
 import {formatDate} from "../../../shared/domain/time.js";
 import {useOrgDetail} from "../application/useOrgDetail.js";
 import {ORG_STATE} from "../domain/org-detail.rules.js";
@@ -13,6 +12,7 @@ import {SampleUsersCard, SampleAddClinic, DevicesSyncTab, OrgFlagsTab, OrgUsageT
 import {OrgSubscriptionTab} from "./OrgSubscriptionTab.jsx";
 import {OrgConfigTab} from "./OrgConfigTab.jsx";
 import {OrgFlagsLive, OrgConfigLive} from "./OrgControlsTabs.jsx";
+import {OrgSubscriptionLive, OrgUsageLive} from "./OrgCommercialTabs.jsx";
 
 const TABS = [
   {id: "overview", label: "Overview", icon: "grid"},
@@ -24,12 +24,6 @@ const TABS = [
   {id: "usage", label: "Usage", icon: "coin"},
   {id: "audit", label: "Audit", icon: "shieldCheck"},
 ];
-
-// What each tab without an API will show, and what the backend has to provide first.
-const LATER = {
-  subscription: {icon: "calendar", title: "Subscription", body: "Billing is recorded by hand for now. Pricing is one flat price per clinic per month with unlimited staff; the amount is not decided.", needs: "a place to record invoices and payments for an organization."},
-  usage: {icon: "coin", title: "Usage", body: "Storage, SMS and WhatsApp use. Quotas are soft limits and clinical work is never blocked.", needs: "per-organization message and storage counts."},
-};
 
 const SAMPLE_TABS = {sync: DevicesSyncTab, subscription: OrgSubscriptionTab, config: OrgConfigTab, flags: OrgFlagsTab, usage: OrgUsageTab};
 
@@ -95,6 +89,8 @@ function TabBody({detail, tab, orgKey}) {
   if (tab === "sync" && !sample) return <OrgSyncTab detail={detail}/>;
   if (tab === "flags" && !sample) return <OrgFlagsLive detail={detail}/>;
   if (tab === "config" && !sample) return <OrgConfigLive detail={detail}/>;
+  if (tab === "subscription" && !sample) return <OrgSubscriptionLive detail={detail}/>;
+  if (tab === "usage" && !sample) return <OrgUsageLive detail={detail}/>;
   if (tab === "audit") {
     return (
       <React.Fragment>
@@ -103,12 +99,8 @@ function TabBody({detail, tab, orgKey}) {
       </React.Fragment>
     );
   }
-  if (sample) {
-    const Tab = SAMPLE_TABS[tab];
-    return <Tab/>;
-  }
-  const later = LATER[tab];
-  return <LaterPhase icon={later.icon} title={later.title} needs={later.needs}>{later.body}</LaterPhase>;
+  const Tab = SAMPLE_TABS[tab];
+  return <Tab/>;
 }
 
 export default function OrgDetailPage({orgKey, tab = "overview"}) {
