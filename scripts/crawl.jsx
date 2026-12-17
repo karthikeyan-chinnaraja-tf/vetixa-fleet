@@ -264,8 +264,8 @@ const CHANGES = [
     await fill(host, "textarea", "Owner asked us to pause the account");
     await press(host, "Suspend");
     must(mutationsSent(api).some(c => /suspendOrganization/.test(c.query) && c.variables.reason === "Owner asked us to pause the account"), "did not send the suspension");
-    must(text(host).includes("Suspended. Suspension is recorded and shown in Fleet."), "does not say it is suspended");
-    must(text(host).includes("Recorded only: the clinic app does not refuse a suspended organization yet."), "the row does not say suspension is not enforced");
+    must(text(host).includes("Suspended. The clinic app becomes read only: each device sends the changes it queued"), "does not say it is suspended");
+    must(text(host).includes("The clinic app is read only once each device has sent the changes it queued."), "the row does not say what suspension does");
     must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
   }],
   ["organizations: an old sign-in reads sign in again", {reauth: true}, "organizations", async host => {

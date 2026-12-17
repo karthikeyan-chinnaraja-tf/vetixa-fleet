@@ -177,7 +177,7 @@ function OrganizationsList({page, remote}) {
             </div>
             {live && o.status === "SUSPENDED" && (
               <div style={{padding: "0 14px 7px 50px", fontSize: 11, color: C.inkSoft, lineHeight: 1.45}}>
-                Suspended {formatDate(o.suspendedAt)}{o.suspendedReason ? `: ${o.suspendedReason}` : ""}. Recorded only: the clinic app does not refuse a suspended organization yet.
+                Suspended {formatDate(o.suspendedAt)}{o.suspendedReason ? `: ${o.suspendedReason}` : ""}. The clinic app is read only once each device has sent the changes it queued.
               </div>
             )}
             {live && o.status === "DELETED" && (
