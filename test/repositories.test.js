@@ -5,6 +5,7 @@ import {useFixtureApi, useSampleMode} from "./support/withFixtureApi.js";
 import {FIXTURE_ORG} from "./fixtures/fleetFixtures.js";
 import {organizationsRepository} from "../src/features/organizations/infrastructure/organizations.repository.js";
 import {actionProblem} from "../src/shared/domain/actions.js";
+import {approvalsRepository} from "../src/features/approvals/infrastructure/approvals.repository.js";
 import {backupsRepository} from "../src/features/backups/infrastructure/backups.repository.js";
 import {releasesRepository} from "../src/features/releases/infrastructure/releases.repository.js";
 import {provisioningRepository, toProvisionInput} from "../src/features/provisioning/infrastructure/provisioning.repository.js";
@@ -705,4 +706,54 @@ test("backups: asking to restore needs a finished backup and makes a pending app
   assert.deepEqual([open.code, open.message], ["CONFLICT", "There is already an open request for this on that organization."]);
   useFixtureApi({role: "OPS"});
   assert.equal((await backupsRepository.requestRestore(ORG_C, "b-c2", "The owner wants it back").then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+test("approvals: every request, newest first; only an Engineer who did not ask can decide one", async () => {
+  useFixtureApi();
+  const page = await approvalsRepository.load();
+  assert.equal(page.source, "api");
+  assert.deepEqual(page.approvals.map(a => [a.id, a.status, a.canDecide]), [
+    ["ap-1", "PENDING", true], ["ap-2", "PENDING", false], ["ap-3", "APPROVED", false], ["ap-4", "EXECUTED", false], ["ap-5", "REJECTED", false], ["ap-6", "EXPIRED", false],
+  ]);
+  assert.deepEqual(page.approvals[1], {
+    id: "ap-2", action: "RESTORE_ORGANIZATION", status: "PENDING", organizationId: FIXTURE_ORG.id, organization: "Lakeside Veterinary Group", backupId: "b-a1",
+    reason: "A bulk import on 9 Dec overwrote 300 patient records.", requestedBy: "engineer@fleet.test", requestedAt: "2026-12-10T06:30:00.000Z",
+    decidedBy: "", decidedAt: null, note: "", executedAt: null, expiresAt: "2026-12-11T06:30:00.000Z", canDecide: false,
+  });
+  useFixtureApi({role: "OPS"});
+  assert.ok((await approvalsRepository.load()).approvals.every(a => !a.canDecide), "an Ops person can decide nothing");
+});
+
+test("approvals: approving a deletion carries it out at once and the organization reads Deleted", async () => {
+  const api = useFixtureApi();
+  const decided = await approvalsRepository.decide("ap-1", true, "  Confirmed with the owner by phone  ");
+  assert.deepEqual([decided.status, decided.decidedBy, decided.note, decided.canDecide], ["EXECUTED", "engineer@fleet.test", "Confirmed with the owner by phone", false]);
+  assert.ok(decided.executedAt);
+  assert.deepEqual(api.calls.at(-1).variables, {id: "ap-1", approve: true, note: "Confirmed with the owner by phone"});
+  const orgs = await organizationsRepository.load();
+  assert.equal(orgs.rows[2].state, "deleted");
+  const again = await approvalsRepository.decide("ap-1", false, "").then(() => null, e => e);
+  assert.equal(again.code, "CONFLICT");
+  assert.equal(Object.keys(api.calls.at(-1).variables).includes("note"), false, "an empty note is not sent");
+});
+
+test("approvals: the person who asked cannot decide, a restore is only approved, and an old sign-in is refused", async () => {
+  useFixtureApi();
+  const own = await approvalsRepository.decide("ap-2", true, null).then(() => null, e => e);
+  assert.deepEqual([own.code, own.details], ["FORBIDDEN", {reason: "SECOND_PERSON_REQUIRED"}]);
+  assert.equal(actionProblem(own).title, "A second Engineer must decide this");
+  useFixtureApi({reauth: true});
+  assert.equal(actionProblem(await approvalsRepository.decide("ap-1", true, null).then(() => null, e => e)).title, "Sign in again to do this");
+  useFixtureApi({role: "VIEWER"});
+  assert.equal((await approvalsRepository.decide("ap-1", false, null).then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+test("approvals: asking to delete from the page, and the organizations to choose from", async () => {
+  useFixtureApi();
+  const choices = await approvalsRepository.organizations();
+  assert.deepEqual(choices.map(o => [o.name, o.status]), [["Lakeside Veterinary Group", "LIVE"], ["North Gate Animal Hospital", "PROVISIONING"], ["Peepal Tree Pet Clinic", "SUSPENDED"]]);
+  const asked = await approvalsRepository.requestDelete(ORG_B, "The trial ended and the owner left");
+  assert.deepEqual([asked.action, asked.status, asked.organization], ["DELETE_ORGANIZATION", "PENDING", "North Gate Animal Hospital"]);
+  useSampleMode();
+  assert.equal((await approvalsRepository.load()).source, "sample");
 });

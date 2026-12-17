@@ -19,6 +19,7 @@ import {SET_RING, SUSPEND, RESUME} from "../src/features/organizations/infrastru
 import {PROVISIONING_QUERY, PROVISION, RETRY_PROVISIONING, INVITE_OWNER, MARK_LIVE} from "../src/features/provisioning/infrastructure/provisioning.repository.js";
 import {MIGRATIONS_QUERY, RUN_MIGRATIONS} from "../src/features/releases/infrastructure/releases.repository.js";
 import {BACKUP_OVERVIEW_QUERY, BACKUPS_QUERY} from "../src/features/backups/infrastructure/backups.repository.js";
+import {APPROVALS_QUERY, DECIDE_APPROVAL} from "../src/features/approvals/infrastructure/approvals.repository.js";
 import {REQUEST_APPROVAL} from "../src/shared/infrastructure/approvals.js";
 import {OPERATIONS_QUERY} from "../src/shared/infrastructure/operations.js";
 import {SETTINGS_QUERY, SAVE_PREFERENCES as SETTINGS_SAVE} from "../src/features/settings/infrastructure/settings.repository.js";
@@ -32,7 +33,7 @@ const DOCUMENTS = {
   ORGANIZATION_CHOICES_QUERY, ORGANIZATION_CLINICS_QUERY, OVERVIEW_QUERY, DEVICE_VERSIONS_QUERY, SYNC_SUMMARY_QUERY, DEVICES_QUERY, SYNC_FAILURES_QUERY, QUEUES_QUERY,
   JOBS_QUERY, JOB_RUNS_QUERY, SECURITY_SUMMARY_QUERY, SECURITY_EVENTS_QUERY,
   SET_RING, SUSPEND, RESUME, REQUEST_APPROVAL, OPERATIONS_QUERY,
-  PROVISIONING_QUERY, PROVISION, RETRY_PROVISIONING, INVITE_OWNER, MARK_LIVE, MIGRATIONS_QUERY, RUN_MIGRATIONS, BACKUP_OVERVIEW_QUERY, BACKUPS_QUERY,
+  PROVISIONING_QUERY, PROVISION, RETRY_PROVISIONING, INVITE_OWNER, MARK_LIVE, MIGRATIONS_QUERY, RUN_MIGRATIONS, BACKUP_OVERVIEW_QUERY, BACKUPS_QUERY, APPROVALS_QUERY, DECIDE_APPROVAL,
 };
 
 for (const [name, document] of Object.entries(DOCUMENTS)) {
@@ -46,11 +47,17 @@ test("the app only uses fields the SDL has, and every root field it calls is lis
   for (const document of Object.values(DOCUMENTS)) for (const s of parseOperation(document).selections) roots.add(s.name);
   for (const name of roots) assert.ok([...sdlRoots("Query"), ...sdlRoots("Mutation")].includes(name), name);
   assert.deepEqual([...roots].sort(), [
-    "activity", "appReleases", "auditEvents", "backupOverview", "backups", "dataAccessEvents", "devices", "inviteOrganizationOwner", "jobRuns", "jobs", "markOrganizationLive", "me", "migrations", "operations",
+    "activity", "appReleases", "approvals", "auditEvents", "backupOverview", "backups", "dataAccessEvents", "decideApproval", "devices", "inviteOrganizationOwner", "jobRuns", "jobs", "markOrganizationLive", "me", "migrations", "operations",
     "organization", "organizations", "overview", "provisionOrganization", "provisioning", "queues",
     "referenceData", "requestApproval", "resumeOrganization", "retryProvisioning", "runMigrations", "savePreferences", "securityEvents", "securitySummary", "setOrganizationRing", "suspendOrganization",
     "syncFailures", "syncSummary", "team",
   ]);
+});
+
+test("every query and mutation of the admin API is used by some screen", () => {
+  const roots = new Set();
+  for (const document of Object.values(DOCUMENTS)) for (const s of parseOperation(document).selections) roots.add(s.name);
+  assert.deepEqual([...sdlRoots("Query"), ...sdlRoots("Mutation")].filter(name => !roots.has(name)), []);
 });
 
 test("the checker refuses a phase 2 query the real API would refuse", () => {

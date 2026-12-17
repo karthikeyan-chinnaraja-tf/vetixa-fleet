@@ -19,7 +19,7 @@ import {createFixtureApi, LOCAL_CONFIG} from "../test/support/fixtureApi.js";
 import {FIXTURE_ORG} from "../test/fixtures/fleetFixtures.js";
 
 const SDL = readFileSync("test/fixtures/fleet.schema.gql", "utf8");
-const WIRED = ["overview", "organizations", "provisioning", "releases", "backups", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings"];
+const WIRED = ["overview", "organizations", "provisioning", "releases", "backups", "approvals", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings"];
 const ORG_ROUTES = orgRouteNames(FIXTURE_ORG.slug);
 // An organization that is still being set up: no clinics, no devices, nothing reported.
 const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync"];
@@ -116,6 +116,7 @@ const SHOWS = {
   "provisioning": "relation \"clinic_groups\" does not exist",
   "releases": "Ring 0 is not finished: Lakeside Veterinary Group still behind.",
   "backups": "pg_dump: error: query was canceled due to statement timeout",
+  "approvals": "The owner closed the clinic and asked us to stop the account.",
   "sync": "Reception PC",
   "jobs": "Every day at 00:30 UTC",
   "security-events": "Role changed from MANAGER to CLINIC_ADMIN.",
@@ -133,6 +134,7 @@ const SAMPLE_ONLY = {
   "overview": ["Service health", "Data-quality checks", "Recent ops activity", "Harborview Pet Care", "p95"],
   "provisioning": ["Brightwater", "Fernhill", "Alderway", "Draft saved"],
   "releases": ["0148", "org_harborview", "Pause run", "Run next ring"],
+  "approvals": ["Harborview", "Three sample requests"],
   "backups": ["org_ironwood", "Instance snapshot", "Cross-region copy", "Recovery targets"],
   "sync": ["Server pipeline", "Why pushes were rejected", "Heartbeat contract", "Harborview"],
   "jobs": ["dunning-reminders", "Next up", "What every job must do"],
@@ -317,6 +319,44 @@ const CHANGES = [
     await press(host, "Ask a second Engineer");
     must(text(host).includes("Restore of Peepal Tree Pet Clinic requested."), "does not say it was requested");
   }],
+  ["approvals: a Viewer reads every request and decides none", {role: "VIEWER"}, "approvals", async host => {
+    must(text(host).includes("Old Mill Vets"), "no requests");
+    must(!buttonsNamed(host, "Decide").length, "a Viewer is offered a decision");
+    must(text(host).includes("Asking for and deciding a deletion or a restore need the Engineer role."), "no role line");
+  }],
+  ["approvals: an Engineer approves a deletion, which is carried out at once", {}, "approvals", async (host, api) => {
+    must(buttonsNamed(host, "Decide").length === 1, "only the request someone else made can be decided");
+    must(text(host).includes("Waiting for another Engineer. The person who asked can never decide."), "does not say why the own request cannot be decided");
+    await press(host, "Decide");
+    await fill(host, "#decide-ap-1-note", "Confirmed with the owner by phone");
+    await press(host, "Approve and delete now");
+    const sent = mutationsSent(api).find(c => /decideApproval/.test(c.query));
+    must(sent && sent.variables.approve === true && sent.variables.note === "Confirmed with the owner by phone", "did not send the decision");
+    must(text(host).includes("Delete organization for Peepal Tree Pet Clinic: carried out."), "does not say it was carried out");
+    must(api.fixtures.organizations[2].status === "DELETED", "the organization was not deleted");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["approvals: deciding with an old sign-in reads sign in again", {reauth: true}, "approvals", async host => {
+    await press(host, "Decide");
+    await press(host, "Reject");
+    must(alerts(host).some(a => a.includes("Sign in again to do this")), "does not ask to sign in again");
+  }],
+  ["approvals: an Engineer asks to delete an organization", {}, "approvals", async (host, api) => {
+    must(buttonsNamed(host, "Ask a second Engineer")[0].disabled, "asking is on with no organization and no reason");
+    await fill(host, "#del-org", "7a2e3d4c-5b6a-4f70-9b8c-0d1e2f3a4b5c");
+    await fill(host, "#del-ask-reason", "The trial ended and the owner left");
+    await press(host, "Ask a second Engineer");
+    must(text(host).includes("Deletion of North Gate Animal Hospital requested."), "does not say it was requested");
+    must(api.fixtures.approvals[0].organizationName === "North Gate Animal Hospital" && text(host).includes("The trial ended and the owner left"), "the request is not in the list");
+  }],
+  ["organizations: an Engineer asks to delete from the row", {}, "organizations", async (host, api) => {
+    await press(host, "Manage", 1);
+    await press(host, "Ask to delete…");
+    await fill(host, "textarea", "The trial ended and the owner left");
+    await press(host, "Ask a second Engineer");
+    must(mutationsSent(api).some(c => /requestApproval/.test(c.query) && c.variables.input.action === "DELETE_ORGANIZATION"), "did not send the request");
+    must(text(host).includes("Request sent. Another Engineer approves or rejects it on Approvals"), "does not say it was sent");
+  }],
   ["organizations: an Engineer moves a ring and back", {}, "organizations", async (host, api) => {
     await press(host, "Manage");
     await fill(host, 'select[id^="ring-"]', "2");
@@ -358,7 +398,7 @@ async function main() {
   api = await startApi({empty: true});
   const EMPTY_SHOWS = {
     "overview": "The queues could not be read, so the number of dead-letter messages is unknown.",
-    "organizations": "There are no organizations yet", "provisioning": "No operation has been queued yet.", "releases": "No organization has a built schema yet.", "backups": "No organization holds data yet.", "app-releases": "The release bucket is not readable", "reference-data": "There are no organizations yet",
+    "organizations": "There are no organizations yet", "provisioning": "No operation has been queued yet.", "releases": "No organization has a built schema yet.", "backups": "No organization holds data yet.", "approvals": "Nobody has asked for a deletion or a restore yet.", "app-releases": "The release bucket is not readable", "reference-data": "There are no organizations yet",
     "sync": "The local API has no queues to read.", "jobs": "The admin API reports no scheduled jobs.", "security-events": "There are no organizations yet",
     "audit": "Nobody is on the team yet", "console-settings": "Nobody is on the team yet",
   };
@@ -382,6 +422,7 @@ async function main() {
     ["security-events", ["securitySummary"], "Role changed from MANAGER to CLINIC_ADMIN."], ["security-events", ["securityEvents"], "Events in 24 hours"],
     ["provisioning", ["provisioning"], "Build schema"], ["provisioning", ["operations"], "Required"],
     ["releases", ["operations"], "Schema versions"], ["backups", ["backups"], "Peepal Tree Pet Clinic"],
+    ["approvals", ["approvals"], "Ask to delete an organization"], ["approvals", ["organizations"], "Old Mill Vets"],
     ["app-releases", ["overview"], "5.2.1"], ["app-releases", ["appReleases"], "The fixture API was told to fail appReleases"],
   ];
   for (const [name, failOnly, kept] of PARTIAL) {

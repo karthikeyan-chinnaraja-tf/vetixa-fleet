@@ -11,6 +11,7 @@ import {stateChips, filterOrganizations, organizationTotals, actionsFor, replace
 import {formProblems, formReady, schemaNameFor, defaultOrganization, splitGates, buildSummary, provisioningActions, EMPTY_FORM} from "../src/features/provisioning/domain/provisioning.rules.js";
 import {ringState, canRunRing, schemaState, migrationKpis} from "../src/features/releases/domain/releases.rules.js";
 import {restoreTestState, bytesLabel, overviewRowTone as backupRowTone, backupKpis, canAskRestore, backupKind} from "../src/features/backups/domain/backups.rules.js";
+import {approvalChips, filterApprovals, timeLeft, nextStep, approveLabel, replaceApproval, deletableOrganizations} from "../src/features/approvals/domain/approvals.rules.js";
 import {roleAtLeast, canDo, ACTION_ROLE, NEEDS_FRESH_SIGN_IN} from "../src/shared/domain/fleetRoles.js";
 import {reasonProblem, actionProblem, needsFreshSignIn, MIN_REASON} from "../src/shared/domain/actions.js";
 import {orgStatus, operationStatus, approvalStatus, approvalAction, ringLabel} from "../src/shared/domain/tenancy.js";
@@ -113,7 +114,7 @@ test("non-payment: day 30 restricts, nothing is ever read-only, and lateness alo
 });
 
 const DEFERRED = ["dataimport", "health", "incidents", "messages", "support", "adoption", "cost"];
-const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "releases", "backups", "audit", "refdata", "appreleases", "settings"];
+const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "releases", "backups", "audit", "approvals", "refdata", "appreleases", "settings"];
 const menuIds = (mode, active) => menuFor(mode, active).flatMap(g => g.items.map(it => it.id));
 
 test("the seven deferred screens are not in the menu in either mode, and are still known pages", () => {
@@ -482,4 +483,26 @@ test("backups: restore tests, sizes, and which organizations are marked", () => 
   assert.ok(canAskRestore({status: "SUCCEEDED"}, can("ENGINEER")));
   assert.ok(!canAskRestore({status: "FAILED"}, can("ENGINEER")));
   assert.ok(!canAskRestore({status: "SUCCEEDED"}, can("OPS")));
+});
+
+test("approvals: chips count each status, and the time left on a pending request", () => {
+  const list = [{id: 1, status: "PENDING"}, {id: 2, status: "PENDING"}, {id: 3, status: "EXECUTED"}];
+  assert.deepEqual(approvalChips(list).map(c => [c.id, c.n]), [["all", 3], ["PENDING", 2], ["APPROVED", 0], ["EXECUTED", 1], ["REJECTED", 0], ["EXPIRED", 0]]);
+  assert.deepEqual(filterApprovals(list, "EXECUTED").map(a => a.id), [3]);
+  const now = Date.parse("2026-12-10T10:00:00.000Z");
+  assert.equal(timeLeft("2026-12-11T09:00:00.000Z", now), "23 hr left");
+  assert.equal(timeLeft("2026-12-10T10:30:00.000Z", now), "30 min left");
+  assert.equal(timeLeft("2026-12-10T09:00:00.000Z", now), "expired");
+});
+
+test("approvals: what happens next is said from the action and the status", () => {
+  const del = {action: "DELETE_ORGANIZATION", organization: "Lakeside", requestedBy: "me@x"};
+  assert.match(nextStep({...del, status: "PENDING", canDecide: false}, "me@x"), /The person who asked can never decide/);
+  assert.match(nextStep({...del, status: "PENDING", canDecide: true}, "you@x"), /Waiting for you/);
+  assert.match(nextStep({...del, status: "EXECUTED"}), /the schema and its data are kept/);
+  assert.match(nextStep({action: "RESTORE_ORGANIZATION", status: "APPROVED"}), /npm run org:restore/);
+  assert.equal(approveLabel(del), "Approve and delete now");
+  assert.deepEqual(replaceApproval([{id: 1, s: "a"}], {id: 2, s: "b"}).map(a => a.id), [2, 1]);
+  assert.deepEqual(replaceApproval([{id: 1, s: "a"}], {id: 1, s: "b"}), [{id: 1, s: "b"}]);
+  assert.deepEqual(deletableOrganizations([{status: "LIVE"}, {status: "DELETED"}]), [{status: "LIVE"}]);
 });
