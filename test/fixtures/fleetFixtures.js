@@ -333,6 +333,10 @@ const settings = [
     overrides: [settingOverride(ORG_A, "Lakeside Veterinary Group", 24, "A 24-hour hospital; we want to hear within a day")]},
   {key: "sync.behindAfterMinutes", label: "A device with unsent changes counts as behind after no push for", unit: "minutes", min: 5, max: 1440, defaultValue: 60, value: 60, usedBy: "Sync and queues, Fleet overview", overridable: true,
     reason: null, changedByEmail: null, changedAt: null, overrides: []},
+  {key: "billing.restrictAfterDays", label: "Stop SMS and block new seats and clinics this many days after an unpaid invoice was due", unit: "days", min: 16, max: 120, defaultValue: 30, value: 30, usedBy: "Billing, the clinic API", overridable: true,
+    reason: null, changedByEmail: null, changedAt: null, overrides: []},
+  {key: "drain.unknownDeviceHours", label: "After a suspension, accept writes that name no device for", unit: "hours", min: 1, max: 720, defaultValue: 72, value: 72, usedBy: "The clinic API", overridable: false,
+    reason: null, changedByEmail: null, changedAt: null, overrides: []},
 ];
 
 // `published` is the stored state; the fixture API works out SCHEDULED, LIVE and ENDED from the times, as the API does.
@@ -387,6 +391,37 @@ const dataRequests = [
     requestedBy: "Clinic admin", receivedAt: "2026-11-02T04:30:00.000Z", dueAt: "2026-11-30T18:29:59.000Z", status: "DONE", closedAt: "2026-11-04T06:00:00.000Z",
     events: [dataRequestEvent("RECEIVED", null, "ops@fleet.test", "2026-11-02T05:00:00.000Z"), dataRequestEvent("DONE", "Corrected by the clinic admin while we watched.", "ops@fleet.test", "2026-11-04T06:00:00.000Z")]},
 ];
+
+// ---- Phase 5: subscriptions, invoices recorded by hand, usage ----
+// Due dates are set from today, so one invoice is overdue but not yet restricting and another is past day 30.
+// The fixture API works out overdueDays, the standing and the restriction from the clock, as the API does.
+const dayFrom = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+const MONTH_START = `${new Date().toISOString().slice(0, 7)}-01`;
+const subscription = (organizationId, organizationName, pricePerClinicPaise, more = {}) => ({
+  organizationId, organizationName, pricePerClinicPaise, currency: "INR", startsOn: "2025-04-01", trialEndsOn: null, status: "ACTIVE", notes: null,
+  cancelledAt: null, cancelReason: null, createdByEmail: "ops@fleet.test", updatedAt: "2026-11-02T06:00:00.000Z", ...more,
+});
+const subscriptions = [
+  subscription(ORG_A, "Lakeside Veterinary Group", 150000, {notes: "Agreed on a call with the owner in March"}),
+  subscription(ORG_B, "North Gate Animal Hospital", 100000, {startsOn: "2026-12-01", trialEndsOn: "2098-01-31"}),
+  subscription(ORG_C, "Peepal Tree Pet Clinic", 120000, {startsOn: "2024-09-01"}),
+];
+const invoice = (id, organizationId, organizationName, number, amountPaise, taxPaise, issuedOn, dueOn, more = {}) => ({
+  id, organizationId, organizationName, number, periodStart: issuedOn.slice(0, 8) + "01", periodEnd: issuedOn, clinicCount: 3, amountPaise, taxPaise,
+  issuedOn, dueOn, status: "ISSUED", paidOn: null, paymentReference: null, voidReason: null, createdByEmail: "ops@fleet.test", createdAt: "2026-11-02T06:00:00.000Z", ...more,
+});
+const invoices = [
+  invoice("1a7b0c11-0000-4000-8000-000000000a03", ORG_A, "Lakeside Veterinary Group", "VX/26-27/0042", 450000, 81000, dayFrom(-20), dayFrom(-12)),
+  invoice("1a7b0c11-0000-4000-8000-000000000a02", ORG_A, "Lakeside Veterinary Group", "VX/26-27/0031", 450000, 81000, "2026-10-31", "2026-11-15",
+    {status: "PAID", paidOn: "2026-11-12", paymentReference: "UTR 4471 2290 1183"}),
+  invoice("1a7b0c11-0000-4000-8000-000000000a01", ORG_A, "Lakeside Veterinary Group", "VX/26-27/0019", 300000, 54000, "2026-09-30", "2026-10-15",
+    {status: "VOID", voidReason: "Raised twice in the accounting tool"}),
+  invoice("1a7b0c11-0000-4000-8000-000000000c01", ORG_C, "Peepal Tree Pet Clinic", "VX/26-27/0007", 120000, 21600, dayFrom(-90), dayFrom(-75), {clinicCount: 1}),
+];
+const usage = {
+  [ORG_A]: {activeClinics: 3, seats: 34, storageBytes: 2684354560, monthStart: MONTH_START, emailsThisMonth: 412, smsThisMonth: 0, whatsappThisMonth: 0},
+  [ORG_C]: {activeClinics: 0, seats: 6, storageBytes: 52428800, monthStart: MONTH_START, emailsThisMonth: 0, smsThisMonth: 0, whatsappThisMonth: 0},
+};
 
 const summaryA = summaryOf(ORG_A, devices);
 const overview = {
@@ -444,5 +479,8 @@ export function makeFixtures({empty = false} = {}) {
     supportSessions: empty ? [] : supportSessions,
     supportRecords,
     dataRequests: empty ? [] : dataRequests,
+    subscriptions: empty ? [] : subscriptions,
+    invoices: empty ? [] : invoices,
+    usage,
   }));
 }

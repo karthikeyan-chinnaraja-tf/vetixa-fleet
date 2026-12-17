@@ -20,7 +20,7 @@ import {FIXTURE_ORG} from "../test/fixtures/fleetFixtures.js";
 
 const SDL = readFileSync("test/fixtures/fleet.schema.gql", "utf8");
 const WIRED = ["overview", "organizations", "provisioning", "releases", "backups", "approvals", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings",
-  "flags", "configuration", "announcements", "data-requests"];
+  "flags", "configuration", "announcements", "data-requests", "subscriptions"];
 const ORG_ROUTES = orgRouteNames(FIXTURE_ORG.slug);
 // An organization that is still being set up: no clinics, no devices, nothing reported.
 const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync"];
@@ -129,6 +129,7 @@ const SHOWS = {
   "configuration": "Clinics open six days a week; three days hid a dead reception PC",
   "announcements": "Maintenance on Saturday night",
   "data-requests": "DR-0003",
+  "subscriptions": "₹1,500.00",
   [ORG_ROUTES[0]]: "org_lakeside",
   "org-northgate": "org_north_gate",
   "org-northgate-sync": "No device in this organization has reported yet.",
@@ -150,6 +151,7 @@ const SAMPLE_ONLY = {
   "configuration": ["Consistency checks", "Trial length", "a.menon", "Point-in-time recovery window", "Data imports may run"],
   "announcements": ["Banner · email", "WhatsApp to owners", "Invoice format changes from January", "Ask users to acknowledge"],
   "data-requests": ["DR-0031", "Retention · Maple Vet Group", "Run the next step", "Audio for AI drafts"],
+  "subscriptions": ["Recurring revenue", "Sunrise Animal Clinics", "Past due or worse", "Annual cycle from 02 Jan", "Switch to annual"],
   "audit": ["Arrives in a later phase", "Cedar & Paw", "last 7 days"],
 };
 
@@ -623,6 +625,38 @@ const CHANGES = [
     await press(host, "Remove its value");
     must(!api.fixtures.settings[2].overrides.length, "the value was not removed");
   }],
+  ["subscriptions: a Viewer reads every organization's standing and changes nothing", {role: "VIEWER"}, "subscriptions", async host => {
+    must(text(host).includes("Setting up, changing and cancelling a subscription need the Ops or Engineer role."), "no role line");
+    must(text(host).includes("The price itself is not decided, so Fleet fills in none"), "does not say the price is not decided");
+    must(text(host).includes("Trial") && text(host).includes("Restricted"), "the trial and the restriction are not shown");
+    await press(host, "Open");
+    must(text(host).includes("Agreed on a call with the owner in March"), "the subscription's notes are not shown");
+    must(!buttonsNamed(host, "Change…").length && !buttonsNamed(host, "Cancel…").length, "a Viewer is offered a change");
+  }],
+  ["subscriptions: Ops sets up a subscription with a trial, in paise, and cancels it", {role: "OPS"}, "subscriptions", async (host, api) => {
+    api.fixtures.subscriptions.splice(api.fixtures.subscriptions.findIndex(x => x.organizationId === FIXTURE_ORG.id), 1);
+    await press(host, "Refresh");
+    await press(host, "Open");
+    await press(host, "Set up a subscription…");
+    must(text(host).includes("The price per clinic is not decided yet, so Fleet suggests none."), "the form does not say the price is not decided");
+    must(host.querySelector(`#sub-${FIXTURE_ORG.id}-price`).value === "", "a price is filled in for a new subscription");
+    must(buttonsNamed(host, "Save the subscription")[0].disabled, "an empty subscription can be saved");
+    await fill(host, `#sub-${FIXTURE_ORG.id}-price`, "1,600");
+    await fill(host, `#sub-${FIXTURE_ORG.id}-starts`, "2027-01-01");
+    await fill(host, `#sub-${FIXTURE_ORG.id}-trial`, "2026-12-01");
+    must(text(host).includes("The trial cannot end before the subscription starts.") && buttonsNamed(host, "Save the subscription")[0].disabled, "a trial ending before the start is not refused");
+    await fill(host, `#sub-${FIXTURE_ORG.id}-trial`, "2027-01-31");
+    await press(host, "Save the subscription");
+    const sent = mutationsSent(api).find(c => /setSubscription/.test(c.query));
+    must(sent && sent.variables.input.pricePerClinicPaise === 160000 && sent.variables.input.trialEndsOn === "2027-01-31", "did not send the subscription in paise");
+    must(text(host).includes("Saved: ₹1,600.00 per clinic, ₹4,800.00 a month before tax today."), "does not say what was saved");
+    await press(host, "Cancel…");
+    await fill(host, `#sub-${FIXTURE_ORG.id}-cancel-reason`, "The owner moved to another product");
+    await press(host, "Cancel the subscription");
+    must(api.fixtures.subscriptions.find(x => x.organizationId === FIXTURE_ORG.id).status === "CANCELLED", "the subscription was not cancelled");
+    must(text(host).includes("Cancelled. It no longer counts toward the monthly amount."), "does not say it was cancelled");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
 ];
 
 async function main() {
@@ -660,6 +694,7 @@ async function main() {
     "audit": "Nobody is on the team yet", "console-settings": "Nobody is on the team yet",
     "flags": "There are no flags yet.", "configuration": "None. Every organization uses the fleet value.",
     "announcements": "Nobody has written an announcement yet.", "data-requests": "Nobody has logged a data request yet.",
+    "subscriptions": "There are no organizations yet.",
   };
   for (const name of WIRED) await run("empty " + name, <App initialRoute={name}/>, shows(EMPTY_SHOWS[name], SAMPLE_ONLY[name]));
   await run("empty app-releases versions", <App initialRoute="app-releases"/>, loaded("No device has reported a version yet."));

@@ -46,7 +46,7 @@ function parseType(r) {
 export const printType = t => (t.list ? `[${printType(t.list)}]` : t.name) + (t.nonNull ? "!" : "");
 const named = t => (t.list ? named(t.list) : t.name);
 
-const SCALARS = ["ID", "String", "Int", "Float", "Boolean", "AWSJSON", "AWSDateTime"];
+const SCALARS = ["ID", "String", "Int", "Float", "Boolean", "AWSJSON", "AWSDateTime", "AWSDate"];
 
 export function parseSchema(sdl) {
   const r = reader(tokenize(sdl));
@@ -161,6 +161,10 @@ function checkInput(schema, type, value, path, problems) {
     try { if (typeof value !== "string") throw new Error(); JSON.parse(value); } catch (e) { problems.push(`${path} must be a JSON-encoded string`); }
   } else if (type.name === "AWSDateTime") {
     if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}(:\d{2})?)$/.test(value)) problems.push(`${path} must be an ISO 8601 date-time with an offset`);
+  } else if (type.name === "AWSDate") {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}(Z|[+-]\d{2}:\d{2}(:\d{2})?)?$/.test(value)) problems.push(`${path} must be a date like 2026-12-31`);
+  } else if (type.name === "Float") {
+    if (typeof value !== "number" || !Number.isFinite(value)) problems.push(`${path} must be a number`);
   } else if (type.name === "Int") {
     if (!Number.isInteger(value)) problems.push(`${path} must be an integer`);
   } else if (type.name === "Boolean") {

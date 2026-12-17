@@ -8,7 +8,8 @@
 //   options.config      what config.json answers; null means there is no config.json
 //   options.role        the signed-in person's Fleet role (ENGINEER by default); mutations refuse a lower role as the API does
 //   options.reauth      the session is older than 15 minutes: fresh-sign-in mutations answer FORBIDDEN, REAUTH_REQUIRED
-// Statuses that depend on the time (announcements, support sessions, overdue requests) are worked out from the clock, as the API does.
+// Statuses that depend on the time (announcements, support sessions, overdue requests, overdue invoices and the restriction)
+// are worked out from the clock, as the API does.
 import {parseSchema, execute} from "./miniGraphql.js";
 import {makeFixtures, summaryFor, FIXTURE_ORG} from "../fixtures/fleetFixtures.js";
 
@@ -31,6 +32,7 @@ const MUTATION_ROLE = {
   setFleetSwitch: "ENGINEER", setSetting: "ENGINEER", setSettingOverride: "ENGINEER",
   createAnnouncement: "OPS", updateAnnouncement: "OPS", publishAnnouncement: "OPS", withdrawAnnouncement: "OPS",
   openSupportSession: "OPS", closeSupportSession: "OPS", supportLookup: "OPS", createDataRequest: "OPS", updateDataRequest: "OPS",
+  setSubscription: "OPS", cancelSubscription: "OPS", recordInvoice: "OPS", markInvoicePaid: "OPS", voidInvoice: "OPS", changeInvoiceDueDate: "OPS",
 };
 const FRESH = ["suspendOrganization", "resumeOrganization", "runMigrations", "requestApproval", "decideApproval", "setFleetSwitch", "openSupportSession"];
 const STAFF_ROLES = ["PLATFORM_ADMIN", "CLINIC_ADMIN", "MANAGER", "VET", "TECHNICIAN", "GROOMER", "RECEPTIONIST", "FINANCE", "INVENTORY", "SUPPORT"];
@@ -383,6 +385,116 @@ function resolversFor(fx, options) {
       return requestView(r);
     },
   };
+  // ---- Phase 5: subscriptions, invoices, where each organization stands, usage ----
+  const today = () => new Date().toISOString().slice(0, 10);
+  const plusDays = (day, n) => new Date(Date.parse(day + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
+  const daysSince = day => Math.round((Date.parse(today() + "T00:00:00Z") - Date.parse(day + "T00:00:00Z")) / 86400000);
+  const isoDay = (value, field) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ""))) throw refuse("VALIDATION_FAILED", "Use a date like 2026-12-31.", {field});
+    return value;
+  };
+  const wholeIn = (value, min, max, field) => {
+    if (!Number.isInteger(value) || value < min || value > max) throw refuse("VALIDATION_FAILED", `${field} must be a whole number from ${min} to ${max}.`, {field});
+    return value;
+  };
+  const listed = id => {
+    const o = org(id);
+    if (o.status === "DELETED") throw refuse("NOT_FOUND", "That organization was not found.");
+    return o;
+  };
+  const usageOf = o => (o.schemaReady ? fx.usage[o.id] || {activeClinics: 0, seats: 0, storageBytes: 0, monthStart: `${today().slice(0, 7)}-01`, emailsThisMonth: 0, smsThisMonth: 0, whatsappThisMonth: 0} : null);
+  const subscriptionView = x => {
+    const o = org(x.organizationId);
+    const clinics = (usageOf(o) || {activeClinics: 0}).activeClinics;
+    return {...x, activeClinics: clinics, monthlyAmountPaise: x.status === "ACTIVE" ? x.pricePerClinicPaise * clinics : 0};
+  };
+  const invoiceView = i => ({...i, totalPaise: i.amountPaise + i.taxPaise, overdueDays: i.status === "ISSUED" && i.dueOn < today() ? daysSince(i.dueOn) : null});
+  const afterDaysFor = organizationId => {
+    const x = settingOf("billing.restrictAfterDays");
+    const own = x.overrides.find(y => y.organizationId === organizationId);
+    return own ? own.value : x.value;
+  };
+  const standingOf = o => {
+    const open = fx.invoices.filter(i => i.organizationId === o.id && i.status === "ISSUED").map(invoiceView);
+    const after = afterDaysFor(o.id);
+    const due = open.filter(i => plusDays(i.dueOn, after) <= today()).map(i => i.dueOn).sort();
+    const sub = fx.subscriptions.find(x => x.organizationId === o.id);
+    return {
+      organizationId: o.id, organizationName: o.name, organizationStatus: o.status, subscription: sub ? subscriptionView(sub) : null,
+      openInvoices: open.length, openAmountPaise: open.reduce((a, i) => a + i.totalPaise, 0), overdueInvoices: open.filter(i => i.overdueDays > 0).length,
+      restrictAfterDays: after, restrictedSince: due.length ? plusDays(due[0], after) : null, suspendedAt: o.status === "SUSPENDED" ? o.suspendedAt : null,
+    };
+  };
+  const usageView = o => ({organizationId: o.id, organizationName: o.name, ...usageOf(o)});
+  const invoiceOf = id => {
+    if (!UUID.test(String(id || ""))) throw refuse("VALIDATION_FAILED", "id is not an id", {field: "id"});
+    const i = fx.invoices.find(x => x.id === id);
+    if (!i) throw refuse("NOT_FOUND", "That invoice was not found.");
+    return i;
+  };
+  const issued = i => { if (i.status !== "ISSUED") throw refuse("CONFLICT", "Only an issued invoice can be changed."); return i; };
+  const billing = {
+    setSubscription: ({organizationId, input}) => {
+      const values = {
+        pricePerClinicPaise: wholeIn(input.pricePerClinicPaise, 0, 100000000, "input.pricePerClinicPaise"),
+        startsOn: isoDay(input.startsOn, "input.startsOn"), trialEndsOn: input.trialEndsOn == null ? null : isoDay(input.trialEndsOn, "input.trialEndsOn"),
+        notes: input.notes == null ? null : String(input.notes).trim() || null,
+      };
+      if (values.trialEndsOn && values.trialEndsOn < values.startsOn) throw refuse("VALIDATION_FAILED", "The trial cannot end before the subscription starts.", {field: "input.trialEndsOn"});
+      const o = listed(organizationId);
+      let x = fx.subscriptions.find(y => y.organizationId === o.id);
+      if (!x) { x = {organizationId: o.id, organizationName: o.name, currency: "INR", createdByEmail: fx.me.email}; fx.subscriptions.push(x); }
+      Object.assign(x, values, {status: "ACTIVE", cancelledAt: null, cancelReason: null, updatedAt: NOW_ISO()});
+      return subscriptionView(x);
+    },
+    cancelSubscription: ({organizationId, reason}) => {
+      const r = reasonOf(reason);
+      const o = listed(organizationId);
+      const x = fx.subscriptions.find(y => y.organizationId === o.id && y.status === "ACTIVE");
+      if (!x) throw refuse("CONFLICT", "That organization has no active subscription.");
+      Object.assign(x, {status: "CANCELLED", cancelledAt: NOW_ISO(), cancelReason: r, updatedAt: NOW_ISO()});
+      return subscriptionView(x);
+    },
+    recordInvoice: ({input}) => {
+      const number = lengthOf(input.number, 1, 60, "Type the invoice number, up to 60 characters.", "input.number");
+      const values = {
+        periodStart: isoDay(input.periodStart, "input.periodStart"), periodEnd: isoDay(input.periodEnd, "input.periodEnd"),
+        clinicCount: wholeIn(input.clinicCount, 0, 100000, "input.clinicCount"),
+        amountPaise: wholeIn(input.amountPaise, 0, 10000000000, "input.amountPaise"), taxPaise: wholeIn(input.taxPaise, 0, 10000000000, "input.taxPaise"),
+        issuedOn: isoDay(input.issuedOn, "input.issuedOn"), dueOn: isoDay(input.dueOn, "input.dueOn"),
+      };
+      if (values.periodEnd < values.periodStart) throw refuse("VALIDATION_FAILED", "The period cannot end before it starts.", {field: "input.periodEnd"});
+      if (values.dueOn < values.issuedOn) throw refuse("VALIDATION_FAILED", "The due date cannot be before the invoice was issued.", {field: "input.dueOn"});
+      const o = listed(input.organizationId);
+      if (fx.invoices.some(i => i.number === number)) throw refuse("CONFLICT", "An invoice with that number is already recorded.", {field: "input.number"});
+      const created = {id: `1a7b0c11-0000-4000-8000-${String(++serial).padStart(12, "0")}`, organizationId: o.id, organizationName: o.name, number, ...values, status: "ISSUED",
+        paidOn: null, paymentReference: null, voidReason: null, createdByEmail: fx.me.email, createdAt: NOW_ISO()};
+      fx.invoices.unshift(created);
+      return invoiceView(created);
+    },
+    markInvoicePaid: ({id, paidOn, reference}) => {
+      isoDay(paidOn, "paidOn");
+      const ref = lengthOf(reference, 3, 120, "Give the payment reference, 3 to 120 characters.", "reference");
+      const i = issued(invoiceOf(id));
+      Object.assign(i, {status: "PAID", paidOn, paymentReference: ref});
+      return invoiceView(i);
+    },
+    voidInvoice: ({id, reason}) => {
+      const r = reasonOf(reason);
+      const i = issued(invoiceOf(id));
+      Object.assign(i, {status: "VOID", voidReason: r});
+      return invoiceView(i);
+    },
+    changeInvoiceDueDate: ({id, dueOn, reason}) => {
+      isoDay(dueOn, "dueOn");
+      reasonOf(reason);
+      const i = invoiceOf(id);
+      if (i.status !== "ISSUED" || dueOn < i.issuedOn) throw refuse("CONFLICT", "Only an issued invoice can move, and not to before the day it was issued.");
+      i.dueOn = dueOn;
+      return invoiceView(i);
+    },
+  };
+  const issuedFirst = (a, b) => (a.issuedOn < b.issuedOn ? 1 : a.issuedOn > b.issuedOn ? -1 : 0);
   return {
     Query: each({
       me,
@@ -446,11 +558,23 @@ function resolversFor(fx, options) {
       announcements: guard(() => [...fx.announcements].sort(byNewest("createdAt")).map(announcementView)),
       supportSessions: guard(({organizationId}) => fx.supportSessions.filter(x => !organizationId || x.organizationId === organizationId).sort(byNewest("openedAt")).map(sessionView)),
       dataRequests: guard(({status}) => fx.dataRequests.filter(r => !status || r.status === status).sort(byNewest("receivedAt")).map(requestView)),
+      billing: guard(() => fx.organizations.filter(o => o.status !== "DELETED").sort((a, b) => a.name.localeCompare(b.name)).map(standingOf)),
+      invoices: guard(({organizationId, status}) => {
+        if (organizationId) org(organizationId);
+        return fx.invoices.filter(i => (!organizationId || i.organizationId === organizationId) && (!status || i.status === status)).sort(issuedFirst).map(invoiceView);
+      }),
+      usage: guard(({organizationId}) => {
+        const o = listed(organizationId);
+        if (!o.schemaReady) throw refuse("CONFLICT", "That organization has no data to count yet.");
+        return usageView(o);
+      }),
+      usageOverview: guard(() => fx.organizations.filter(o => o.status !== "DELETED" && o.schemaReady).sort((a, b) => a.name.localeCompare(b.name)).map(usageView)),
     }),
     Mutation: each(Object.fromEntries(Object.entries({
       savePreferences: ({preferences}) => { fx.me = {...fx.me, preferences}; return fx.me; },
       ...mutations,
       ...controls,
+      ...billing,
     }).map(([name, fn]) => [name, guard(allowed(name, fn))]))),
   };
 }

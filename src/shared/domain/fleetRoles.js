@@ -20,6 +20,7 @@ export const ACTION_ROLE = {
   createFlag: "ENGINEER", changeFlag: "ENGINEER", archiveFlag: "ENGINEER", overrideFlag: "ENGINEER",
   setSwitch: "ENGINEER", setSetting: "ENGINEER", overrideSetting: "ENGINEER",
   announce: "OPS", dataRequest: "OPS", openSupport: "OPS",
+  subscription: "OPS", invoice: "OPS",
 };
 export const canDo = (role, action) => !!ACTION_ROLE[action] && roleAtLeast(role, ACTION_ROLE[action]);
 // These answer FORBIDDEN with details.reason REAUTH_REQUIRED when the sign-in is older than 15 minutes.

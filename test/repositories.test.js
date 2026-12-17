@@ -27,6 +27,7 @@ import {announcementsRepository} from "../src/features/announcements/infrastruct
 import {dataRequestsRepository} from "../src/features/data-requests/infrastructure/data-requests.repository.js";
 import {configurationRepository} from "../src/features/configuration/infrastructure/configuration.repository.js";
 import {deviceThresholds} from "../src/shared/domain/deviceState.js";
+import {subscriptionsRepository} from "../src/features/subscriptions/infrastructure/subscriptions.repository.js";
 
 test("organizations: one row per organization, with only what the API returns", async () => {
   useFixtureApi();
@@ -813,7 +814,7 @@ test("flags: an Engineer creates, changes, overrides and archives; the answer is
   assert.equal((await flagsRepository.create({key: "uitest_ops", description: "Ops may not", kind: "OPS", defaultEnabled: false, rolloutRing: null}).then(() => null, e => e)).code, "FORBIDDEN");
 });
 
-test("configuration: the four switches as the API states them, and the three settings with limits, who changed them and why", async () => {
+test("configuration: the four switches as the API states them, and the five settings with limits, who changed them and why", async () => {
   useFixtureApi();
   const start = await configurationRepository.load();
   assert.equal(start.source, "api");
@@ -823,7 +824,8 @@ test("configuration: the four switches as the API states them, and the three set
   assert.deepEqual(switches[2], {key: "OUTBOUND_REMINDERS", enabled: false, message: "", reason: "The SMS provider is failing; holding reminders until it recovers", changedBy: "engineer@fleet.test", changedAt: "2026-12-10T08:15:00.000Z"});
   assert.deepEqual(switches[0], {key: "MAINTENANCE_BANNER", enabled: false, message: "", reason: "", changedBy: "", changedAt: null}, "never changed: no one, no time");
   const settings = await configurationRepository.settings();
-  assert.deepEqual(settings.map(s => [s.key, s.value, s.defaultValue, s.overridable]), [["support.maxSessionMinutes", 60, 60, false], ["sync.silentAfterHours", 48, 72, true], ["sync.behindAfterMinutes", 60, 60, true]]);
+  assert.deepEqual(settings.map(s => [s.key, s.value, s.defaultValue, s.overridable]), [["support.maxSessionMinutes", 60, 60, false], ["sync.silentAfterHours", 48, 72, true], ["sync.behindAfterMinutes", 60, 60, true],
+    ["billing.restrictAfterDays", 30, 30, true], ["drain.unknownDeviceHours", 72, 72, false]]);
   assert.deepEqual(settings[1], {
     key: "sync.silentAfterHours", label: "A device counts as silent after no report for", unit: "hours", min: 1, max: 720, defaultValue: 72, value: 48,
     usedBy: "Sync and queues, Fleet overview", overridable: true, reason: "Clinics open six days a week; three days hid a dead reception PC", changedBy: "engineer@fleet.test", changedAt: "2026-12-05T07:00:00.000Z",
@@ -1001,4 +1003,46 @@ test("organization tabs: the active flags and the settings, and this organizatio
   assert.deepEqual(setting.overrides.map(o => [o.organizationId, o.value]), [[ORG_A, 30]]);
   useFixtureApi({role: "OPS"});
   assert.equal((await orgDetailRepository.flagOverride("visit_v2_flow", ORG_A, true, "Ops may not do this").then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+// ---- Phase 5: subscriptions, invoices, usage ----
+const ORG_C = "8b3f4e5d-6c7b-4081-ac9d-1e2f3a4b5c6d";
+const dayFrom = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+
+test("subscriptions: one standing per organization, its subscription priced at the clinics active today, and the restriction worked out from the invoices", async () => {
+  useFixtureApi();
+  const page = await subscriptionsRepository.load();
+  assert.equal(page.source, "api");
+  assert.deepEqual(page.standings.map(s => [s.organization, s.slug]), [["Lakeside Veterinary Group", "lakeside"], ["North Gate Animal Hospital", "northgate"], ["Peepal Tree Pet Clinic", "peepaltree"]]);
+  const [a, b, c] = page.standings;
+  assert.deepEqual(a, {
+    organizationId: ORG_A, organization: "Lakeside Veterinary Group", organizationStatus: "LIVE", slug: "lakeside",
+    subscription: {organizationId: ORG_A, organization: "Lakeside Veterinary Group", pricePerClinicPaise: 150000, currency: "INR", startsOn: "2025-04-01", trialEndsOn: null, status: "ACTIVE",
+      notes: "Agreed on a call with the owner in March", cancelledAt: null, cancelReason: "", activeClinics: 3, monthlyAmountPaise: 450000, createdBy: "ops@fleet.test", updatedAt: "2026-11-02T06:00:00.000Z"},
+    openInvoices: 1, openAmountPaise: 531000, overdueInvoices: 1, restrictAfterDays: 30, restrictedSince: null, suspendedAt: null,
+  });
+  assert.deepEqual([b.subscription.trialEndsOn, b.subscription.activeClinics, b.subscription.monthlyAmountPaise, b.openInvoices], ["2098-01-31", 0, 0, 0], "an organization being set up has no active clinics");
+  assert.deepEqual([c.organizationStatus, c.overdueInvoices, c.restrictedSince, c.suspendedAt], ["SUSPENDED", 1, dayFrom(-45), "2026-10-03T06:00:00.000Z"], "75 days overdue: restricted since day 30");
+  useSampleMode();
+  const sample = await subscriptionsRepository.load();
+  assert.equal(sample.source, "sample");
+  assert.ok(sample.subs.length > 0);
+});
+
+test("subscriptions: Ops sets one up and cancels it with a reason; the API's rules on dates and reasons; a Viewer may not", async () => {
+  const api = useFixtureApi({role: "OPS"});
+  const set = await subscriptionsRepository.set(ORG_C, {pricePerClinicPaise: 180000, startsOn: "2027-01-01", trialEndsOn: null, notes: "Renewed after the call"});
+  assert.deepEqual([set.pricePerClinicPaise, set.status, set.activeClinics, set.monthlyAmountPaise, set.notes], [180000, "ACTIVE", 0, 0, "Renewed after the call"]);
+  assert.deepEqual(api.calls.at(-1).variables, {organizationId: ORG_C, input: {pricePerClinicPaise: 180000, startsOn: "2027-01-01", trialEndsOn: null, notes: "Renewed after the call"}});
+  const trial = await subscriptionsRepository.set(ORG_A, {pricePerClinicPaise: 150000, startsOn: "2027-01-10", trialEndsOn: "2027-01-01"}).then(() => null, e => e);
+  assert.deepEqual([trial.code, trial.message], ["VALIDATION_FAILED", "The trial cannot end before the subscription starts."]);
+  const short = await subscriptionsRepository.cancel(ORG_A, "too short").then(() => null, e => e);
+  assert.equal(short.code, "VALIDATION_FAILED");
+  const cancelled = await subscriptionsRepository.cancel(ORG_A, "The owner is closing the clinic");
+  assert.deepEqual([cancelled.status, cancelled.cancelReason, cancelled.monthlyAmountPaise, !!cancelled.cancelledAt], ["CANCELLED", "The owner is closing the clinic", 0, true]);
+  assert.equal((await subscriptionsRepository.cancel(ORG_A, "The owner is closing the clinic").then(() => null, e => e)).code, "CONFLICT", "only an active subscription is cancelled");
+  const again = await subscriptionsRepository.set(ORG_A, {pricePerClinicPaise: 150000, startsOn: "2025-04-01", trialEndsOn: null});
+  assert.deepEqual([again.status, again.cancelReason], ["ACTIVE", ""], "setting a cancelled subscription makes it active again");
+  useFixtureApi({role: "VIEWER"});
+  assert.equal((await subscriptionsRepository.set(ORG_A, {pricePerClinicPaise: 1, startsOn: "2027-01-01", trialEndsOn: null}).then(() => null, e => e)).code, "FORBIDDEN");
 });
