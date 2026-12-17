@@ -139,7 +139,7 @@ function FlagList({page, remote, can, showArchived, setShowArchived}) {
           }}
           sub={f => (open === f.key ? <FlagDetail flag={f} can={can} remote={remote} orgs={orgs}/> : null)}
         />}
-      <CardFoot><span>On for counts the organizations that are live, being set up or suspended, after rings and overrides. Updated <AgoAt iso={page.flags.reduce((a, f) => (f.updatedAt > a ? f.updatedAt : a), "")}/>.</span></CardFoot>
+      <CardFoot><span>On for counts the organizations that are live, being set up or suspended, after rings and overrides.{page.flags.length ? <React.Fragment> Last change to a flag: <AgoAt iso={page.flags.reduce((a, f) => (f.updatedAt > a ? f.updatedAt : a), "")}/>.</React.Fragment> : null}</span></CardFoot>
     </Card>
   );
 }

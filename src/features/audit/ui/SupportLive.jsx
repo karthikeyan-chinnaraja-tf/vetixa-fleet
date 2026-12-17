@@ -7,7 +7,7 @@ import {formatDateTime} from "../../../shared/domain/time.js";
 import {useSupportOrganizations, useMaxSessionMinutes, useOpenSession, useCloseSession, useLookup} from "../application/useAudit.js";
 import {SUPPORT_ENTITIES, entityLabel, sessionState, isMine, minutesLeft, minuteChoices, supportOrgChoices, recordIdProblem} from "../domain/audit.rules.js";
 
-const GRID = "minmax(140px,1.1fr) minmax(170px,1.6fr) minmax(120px,1fr) 60px 104px";
+const GRID = "minmax(140px,1.1fr) minmax(170px,1.6fr) minmax(110px,0.9fr) 64px 112px 58px";
 const sectionLabel = {fontSize: 10, fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase", color: C.muted};
 
 function Result({record}) {
@@ -18,7 +18,7 @@ function Result({record}) {
     <div style={{display: "flex", flexDirection: "column", gap: 8}}>
       <div style={sectionLabel}>{entityLabel(record.entity)} <span style={{textTransform: "none", letterSpacing: 0, fontWeight: 500}}>{record.id}</span></div>
       <div style={{background: C.card, border: `1px solid ${C.line}`, borderRadius: 9}}>
-        <KvRows rows={record.fields.map(f => [f.label, f.value == null ? <span key={f.label} style={{color: C.muted}}>Not set</span> : f.value])}/>
+        <KvRows rows={record.fields.map(f => [f.label, f.value == null ? <Mono key={f.label} size={11.5} color={C.muted}>Not set</Mono> : <span key={f.label} style={{minWidth: 0, textAlign: "right", overflowWrap: "anywhere"}}><Mono size={11.5} color={C.ink} weight={600}>{f.value}</Mono></span>])}/>
       </div>
       <div style={sectionLabel}>Changes to this record</div>
       {record.changes.length === 0 && <div style={{fontSize: 11.5, color: C.muted}}>No audited change.</div>}
@@ -91,7 +91,7 @@ export function SessionsCard({directory, orgFilter, setOrgFilter, sessions, me})
       <Remote remote={sessions} what="support sessions">{list => (list.length === 0
         ? <div style={{padding: "12px 14px", fontSize: 12, color: C.muted}}>{orgFilter ? "Nobody has opened a support session into this organization." : "Nobody has opened a support session yet."}</div>
         : <Rows grid={GRID} gap={10} items={list} keyOf={s => s.id}
-          cols={[{label: "Organization"}, {label: "Opened by and why"}, {label: "When"}, {label: "Lookups", right: true}, {label: "State", right: true}]}
+          cols={[{label: "Organization"}, {label: "Opened by and why"}, {label: "When"}, {label: "Lookups", right: true}, {label: "State", right: true}, {label: "", right: true}]}
           tone={s => (open === s.id ? "on" : s.active ? "warn" : null)}
           cells={s => {
             const st = sessionState(s);
@@ -100,7 +100,8 @@ export function SessionsCard({directory, orgFilter, setOrgFilter, sessions, me})
               <Two a={isMine(s, me) ? `${s.staff} (you)` : s.staff} b={s.reason}/>,
               <div style={{minWidth: 0}}><AgoAt iso={s.openedAt}/><div className="fl-nw" style={{fontSize: 10.5, color: s.active ? C.terraInk : C.muted}}>{s.active ? minutesLeft(s.expiresAt) : st.label.toLowerCase()}</div></div>,
               <Mono size={12} color={C.inkSoft} weight={600}>{s.lookups}</Mono>,
-              <div style={{display: "flex", alignItems: "center", gap: 6}}><Pill tone={st.tone} dot={false}>{st.label}</Pill><button style={btnXs} aria-expanded={open === s.id} onClick={() => setOpen(o => (o === s.id ? null : s.id))}>{open === s.id ? "Close" : "Open"}</button></div>,
+              <Pill tone={st.tone} dot={false}>{st.label}</Pill>,
+              <button style={btnXs} aria-expanded={open === s.id} onClick={() => setOpen(o => (o === s.id ? null : s.id))}>{open === s.id ? "Close" : "Open"}</button>,
             ];
           }}
           sub={s => (open === s.id ? <SessionDetail s={s} me={me} sessions={sessions}/> : null)}
