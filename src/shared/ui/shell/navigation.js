@@ -46,7 +46,7 @@ export const MODULES = [
     item("audit", "Audit & access", "shieldCheck", "#audit", {count: 1, ...wired}),
     item("approvals", "Approvals", "checkDouble", "#approvals", {count: 1, accent: "terra", ...wired}),
     item("datarequests", "Data requests", "clipboard", "#data-requests", {count: 3}),
-    item("configuration", "Configuration", "sliders", "#configuration"),
+    item("configuration", "Configuration", "sliders", "#configuration", wired),
     item("settings", "Console settings", "gear", "#console-settings", wired),
   ]},
 ];

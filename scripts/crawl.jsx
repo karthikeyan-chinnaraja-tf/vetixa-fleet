@@ -20,7 +20,7 @@ import {FIXTURE_ORG} from "../test/fixtures/fleetFixtures.js";
 
 const SDL = readFileSync("test/fixtures/fleet.schema.gql", "utf8");
 const WIRED = ["overview", "organizations", "provisioning", "releases", "backups", "approvals", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings",
-  "flags"];
+  "flags", "configuration"];
 const ORG_ROUTES = orgRouteNames(FIXTURE_ORG.slug);
 // An organization that is still being set up: no clinics, no devices, nothing reported.
 const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync"];
@@ -126,6 +126,7 @@ const SHOWS = {
   "app-releases": "5.2.1",
   "console-settings": "Local Fleet Engineer",
   "flags": "Voice to form draft during a visit",
+  "configuration": "Clinics open six days a week; three days hid a dead reception PC",
   [ORG_ROUTES[0]]: "org_lakeside",
   "org-northgate": "org_north_gate",
   "org-northgate-sync": "No device in this organization has reported yet.",
@@ -142,6 +143,7 @@ const SAMPLE_ONLY = {
   "jobs": ["dunning-reminders", "Next up", "What every job must do"],
   "security-events": ["Failed sign-ins by org", "Thresholds", "What Fleet can do to a user", "Lockouts 24h", "Dubai"],
   "flags": ["a.menon", "offline_first_sync", "Turn on next ring", "Stale"],
+  "configuration": ["Consistency checks", "Trial length", "a.menon", "Point-in-time recovery window", "Data imports may run"],
 };
 
 // Loads a page, makes one query fail, clicks the first "Load more" whose list that query feeds, and checks that
@@ -411,6 +413,58 @@ const CHANGES = [
     must(text(host).includes("A flow made by the check") && text(host).includes("Archived"), "archived flags are not shown on request");
     must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
   }],
+  ["configuration: Ops reads the switches and settings and changes none", {role: "OPS"}, "configuration", async host => {
+    must(text(host).includes("Flipping a switch and changing a setting need the Engineer role."), "no role line");
+    must(text(host).includes("Due reminders are held. They go out when it is back on."), "a paused switch does not say what it holds");
+    must(!buttonsNamed(host, "Pause…").length && !buttonsNamed(host, "Change the fleet value…").length && !buttonsNamed(host, "Remove…").length, "Ops is offered a change");
+  }],
+  ["configuration: an Engineer shows the maintenance banner with a message, then takes it down", {}, "configuration", async (host, api) => {
+    await press(host, "Show a banner…");
+    must(buttonsNamed(host, "Show the banner")[0].disabled, "the banner can be shown with no message and no reason");
+    await fill(host, "#switch-MAINTENANCE_BANNER-reason", "Database upgrade on Saturday night");
+    must(buttonsNamed(host, "Show the banner")[0].disabled, "the banner can be shown with no message");
+    await fill(host, "#switch-MAINTENANCE_BANNER-message", "Maintenance from 01:00 to 02:00. The app keeps working offline.");
+    await press(host, "Show the banner");
+    const sent = mutationsSent(api).find(c => /setFleetSwitch/.test(c.query));
+    must(sent && sent.variables.key === "MAINTENANCE_BANNER" && sent.variables.enabled === true && /01:00 to 02:00/.test(sent.variables.message), "did not send the banner");
+    must(text(host).includes("Maintenance banner: showing."), "does not say the banner shows");
+    must(text(host).includes("Maintenance from 01:00 to 02:00. The app keeps working offline."), "the message is not shown");
+    await press(host, "Take the banner down…");
+    await fill(host, "#switch-MAINTENANCE_BANNER-reason", "The upgrade finished early");
+    await press(host, "Take it down");
+    must(api.fixtures.fleetSwitches.find(w => w.key === "MAINTENANCE_BANNER").enabled === false, "the banner is still on");
+    must(text(host).includes("Maintenance banner: off."), "does not say the banner is down");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["configuration: pausing with an old sign-in reads sign in again", {reauth: true}, "configuration", async host => {
+    await press(host, "Pause…");
+    await fill(host, "#switch-PROVISIONING-reason", "Holding new organizations for a day");
+    await press(host, "Pause it");
+    must(alerts(host).some(a => a.includes("Sign in again to do this")), "does not ask to sign in again");
+  }],
+  ["configuration: an Engineer changes a fleet value and gives an organization its own", {}, "configuration", async (host, api) => {
+    await press(host, "Change the fleet value…", 1);
+    await fill(host, '[id="setting-sync.silentAfterHours-value"]', "800");
+    must(text(host).includes("Choose a value from 1 to 720 hours."), "a value past the limit is not refused on the form");
+    await fill(host, '[id="setting-sync.silentAfterHours-value"]', "36");
+    await fill(host, '[id="setting-sync.silentAfterHours-reason"]', "Two days still hid a dead PC");
+    await press(host, "Save the value");
+    must(api.fixtures.settings[1].value === 36 && text(host).includes("Saved: 36 hours for every organization without its own value."), "the value was not saved");
+    await press(host, "Give an organization its own value…", 1);
+    await fill(host, '[id="setting-sync.behindAfterMinutes-add-org"]', "8b3f4e5d-6c7b-4081-ac9d-1e2f3a4b5c6d");
+    await fill(host, '[id="setting-sync.behindAfterMinutes-add-value"]', "240");
+    await fill(host, '[id="setting-sync.behindAfterMinutes-add-reason"]', "Its one PC is only on in the evening");
+    await press(host, "Save its value");
+    must(api.fixtures.settings[2].overrides.some(o => o.value === 240), "the organization's value was not saved");
+    must(text(host).includes("Its one PC is only on in the evening"), "the organization's value is not listed");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["sync: silent and behind are worded from the settings, with the organization's own value", {}, "sync", async host => {
+    must(text(host).includes("No report for 24 hours."), "Lakeside's own silent value is not used");
+    must(text(host).includes("no push for 1 hour"), "the behind value is not used");
+    must(text(host).includes("This organization has its own value."), "does not say the organization has its own value");
+    must(!text(host).includes("three days"), "still says three days");
+  }],
 ];
 
 async function main() {
@@ -446,7 +500,7 @@ async function main() {
     "organizations": "There are no organizations yet", "provisioning": "No operation has been queued yet.", "releases": "No organization has a built schema yet.", "backups": "No organization holds data yet.", "approvals": "Nobody has asked for a deletion or a restore yet.", "app-releases": "The release bucket is not readable", "reference-data": "There are no organizations yet",
     "sync": "The local API has no queues to read.", "jobs": "The admin API reports no scheduled jobs.", "security-events": "There are no organizations yet",
     "audit": "Nobody is on the team yet", "console-settings": "Nobody is on the team yet",
-    "flags": "There are no flags yet.",
+    "flags": "There are no flags yet.", "configuration": "None. Every organization uses the fleet value.",
   };
   for (const name of WIRED) await run("empty " + name, <App initialRoute={name}/>, shows(EMPTY_SHOWS[name], SAMPLE_ONLY[name]));
   await run("empty app-releases versions", <App initialRoute="app-releases"/>, loaded("No device has reported a version yet."));
@@ -470,6 +524,8 @@ async function main() {
     ["releases", ["operations"], "Schema versions"], ["backups", ["backups"], "Peepal Tree Pet Clinic"],
     ["approvals", ["approvals"], "Ask to delete an organization"], ["approvals", ["organizations"], "Old Mill Vets"],
     ["app-releases", ["overview"], "5.2.1"], ["app-releases", ["appReleases"], "The fixture API was told to fail appReleases"],
+    ["sync", ["settings"], "Reception PC"], [`org-${FIXTURE_ORG.slug}-sync`, ["settings"], "ROW_VERSION_STALE"], ["overview", ["settings"], "Lakeside Veterinary Group"],
+    ["configuration", ["fleetSwitches"], "Clinics open six days a week"], ["configuration", ["settings"], "Outbound reminders"],
   ];
   for (const [name, failOnly, kept] of PARTIAL) {
     api.options.failOnly = failOnly;

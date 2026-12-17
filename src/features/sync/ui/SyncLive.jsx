@@ -4,8 +4,8 @@ import React from "react";
 import {C, FI, Card, CardHead, Mono, KpiStrip, Rows, CardFoot, Remote, LoadingCard, ErrorCard, OrgPickerBar, Elsewhere, DevicesCard, SyncFailuresCard, DeviceStateLegend, VersionRows, btnSm} from "../../../shared/ui/index.js";
 import {formatDateTime, timeAgo} from "../../../shared/domain/time.js";
 import {num} from "../../../shared/domain/numbers.js";
-import {syncKpis, EMPTY_DEVICE_FILTER} from "../../../shared/domain/deviceState.js";
-import {useSyncSummary, useSyncClinics, useDevices, useSyncFailures, useQueues} from "../application/useSync.js";
+import {syncKpis, deviceThresholds, EMPTY_DEVICE_FILTER} from "../../../shared/domain/deviceState.js";
+import {useSyncSummary, useSyncClinics, useDevices, useSyncFailures, useQueues, useSyncSettings} from "../application/useSync.js";
 import {queueRowTone, queuesCaption} from "../domain/sync.rules.js";
 
 const Q_GRID = "minmax(160px,1.6fr) 84px 84px 84px 96px";
@@ -50,9 +50,11 @@ function OrgSync({organizationId}) {
   const [filter, setFilter] = React.useState(EMPTY_DEVICE_FILTER);
   const devices = useDevices(organizationId, filter);
   const failures = useSyncFailures(organizationId);
+  const settings = useSyncSettings();
+  const thresholds = settings.status === "ready" ? deviceThresholds(settings.data, organizationId) : null;
   return (
     <React.Fragment>
-      <Remote remote={summary} what="the sync summary">{s => <KpiStrip items={syncKpis(s)} min={150}/>}</Remote>
+      <Remote remote={summary} what="the sync summary">{s => <KpiStrip items={syncKpis(s, thresholds)} min={150}/>}</Remote>
       <div className="fl-cols">
         <div className="fl-main">
           <DevicesCard idPrefix="sync" summary={summary.data} clinicsRemote={clinics} filter={filter} onFilter={setFilter} paged={devices}/>
@@ -66,7 +68,7 @@ function OrgSync({organizationId}) {
               <CardFoot><span title={formatDateTime(summary.data.lastHeartbeatAt)}>{summary.data.lastHeartbeatAt ? `Newest report from a device: ${timeAgo(summary.data.lastHeartbeatAt)}.` : "No device has reported."}</span></CardFoot>
             </Card>
           )}
-          <DeviceStateLegend/>
+          <DeviceStateLegend settings={settings} organizationId={organizationId}/>
           <Elsewhere>
             Message delivery, the outbox lag and device actions (request a sync, re-bootstrap, revoke) are not in the admin API. Queue depth over time is in CloudWatch.
           </Elsewhere>

@@ -1,7 +1,8 @@
 // OverviewLive.jsx — the fleet as the admin API counts it. Uptime, latency, storage, incidents, the rollout and
 // data-quality checks are not in the API, so they are not on this page.
 import React from "react";
-import {C, FI, Card, CardHead, Mono, KpiStrip, FilterChips, Rows, KvRows, NoteBox, CardFoot, OrgCell, Elsewhere, VersionRows, btnSm} from "../../../shared/ui/index.js";
+import {C, FI, Card, CardHead, Mono, KpiStrip, FilterChips, Rows, KvRows, NoteBox, CardFoot, OrgCell, Elsewhere, VersionRows, DeviceStateLegend, btnSm} from "../../../shared/ui/index.js";
+import {useOverviewSettings} from "../application/useOverview.js";
 import {formatDateTime, timeAgo} from "../../../shared/domain/time.js";
 import {num} from "../../../shared/domain/numbers.js";
 import {overviewKpis, overviewChips, filterOverview, overviewRowTone, lookReasons} from "../domain/overview.rules.js";
@@ -43,6 +44,7 @@ function Organizations({orgs}) {
 }
 
 export function OverviewLive({page}) {
+  const settings = useOverviewSettings();
   const t = page.totals;
   const unknownQueues = page.deadLetters == null;
   return (
@@ -70,6 +72,7 @@ export function OverviewLive({page}) {
             <NoteBox>An unhealthy job has failed, is late, is stuck or never ran. A dead-letter message failed every retry.</NoteBox>
             <CardFoot><a href="#jobs">Scheduled jobs</a><a href="#sync">Sync and queues</a><a href="#security-events">Security events</a></CardFoot>
           </Card>
+          <DeviceStateLegend settings={settings}/>
           <Elsewhere>
             Uptime, latency and storage are in CloudWatch. Incidents, the rollout by ring and data-quality checks are not in the admin API. Fleet shows state and does not alert.
           </Elsewhere>

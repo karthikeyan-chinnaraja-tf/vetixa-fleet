@@ -3,12 +3,12 @@
 import React from "react";
 import {C, Mono} from "./opsBits.jsx";
 import {Pill, Code, Card, CardHead, Bar, FI} from "./fleetBits.jsx";
-import {Rows, FilterChips, NoteBox, btnSm} from "./patterns.jsx";
+import {Rows, FilterChips, NoteBox, CardFoot, btnSm, btnXs} from "./patterns.jsx";
 import {SelectField} from "./remoteBits.jsx";
 import {PagedBody} from "./auditBits.jsx";
 import {formatDateTime, timeAgo} from "../domain/time.js";
 import {num} from "../domain/numbers.js";
-import {deviceState, deviceRowTone, deviceStateChips, versionChoices, versionShares, THRESHOLDS_NOTE} from "../domain/deviceState.js";
+import {deviceState, deviceRowTone, deviceStateChips, versionChoices, versionShares, deviceThresholds, THRESHOLDS_NOTE} from "../domain/deviceState.js";
 
 const DEVICE_GRID = "minmax(130px,1.3fr) 80px minmax(120px,1.1fr) 76px 92px 104px 54px 62px";
 const FAILURE_GRID = "minmax(140px,1.3fr) minmax(130px,1.1fr) minmax(130px,1.1fr) 64px 118px 96px";
@@ -115,8 +115,12 @@ export function SyncFailuresCard({paged}) {
   );
 }
 
-export function DeviceStateLegend() {
-  const rows = [...["FAILING", "SILENT", "BEHIND"].map(k => ({key: k, ...deviceState(k)})), {key: "HEALTHY", ...deviceState("HEALTHY"), meaning: "None of the above."}];
+// `settings` is a load of the settings query: silent and behind are worded from it, for `organizationId` when given
+// (its own value, else the fleet value). While it loads, or if it fails, the states name the settings instead.
+export function DeviceStateLegend({settings, organizationId}) {
+  const t = settings && settings.status === "ready" ? deviceThresholds(settings.data, organizationId) : null;
+  const rows = [...["FAILING", "SILENT", "BEHIND"].map(k => ({key: k, ...deviceState(k, t)})), {key: "HEALTHY", ...deviceState("HEALTHY"), meaning: "None of the above."}];
+  const own = t && (t.silentOwn || t.behindOwn);
   return (
     <Card>
       <CardHead icon="list" title="What the states mean" caption="From each device's last report"/>
@@ -128,7 +132,18 @@ export function DeviceStateLegend() {
           </div>
         ))}
       </div>
-      <NoteBox style={{marginTop: 5}}>{THRESHOLDS_NOTE}</NoteBox>
+      {settings && settings.status === "error" && (
+        <div role="alert" style={{display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "4px 12px", fontSize: 11, color: C.redInk}}>
+          <span style={{flex: "1 1 160px", minWidth: 0, overflowWrap: "anywhere"}}>Could not read the settings: {settings.error && settings.error.message}</span>
+          <button style={btnXs} onClick={settings.reload}>Try again</button>
+        </div>
+      )}
+      <NoteBox style={{marginTop: 5}}>
+        {THRESHOLDS_NOTE}
+        {own ? " This organization has its own value." : ""}
+        {t && !organizationId && t.overrides ? ` ${t.overrides} ${t.overrides === 1 ? "organization has its" : "organizations have their"} own value; the meanings above are the fleet values.` : ""}
+      </NoteBox>
+      <CardFoot><a href="#configuration">Configuration</a></CardFoot>
     </Card>
   );
 }

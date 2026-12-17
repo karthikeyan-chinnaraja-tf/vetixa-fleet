@@ -1,10 +1,24 @@
-// useConfiguration.js — the page's use case: settings, the filter, and editing one value at a time.
+// useConfiguration.js — the page's use cases: where it starts, the switches, the settings and the changes an Engineer
+// makes; and, in sample mode, the design's settings with editing one value at a time.
 import React from "react";
+import {useRemote} from "../../../shared/application/useRemote.js";
+import {useAction} from "../../../shared/application/useAction.js";
+import {usePermissions} from "../../../shared/application/permissions.js";
 import {configurationRepository} from "../infrastructure/configuration.repository.js";
-import {summarize, applyFilter, validate, crossChecks, valuesByKey} from "../domain/configuration.rules.js";
+import {summarize, applyFilter, validate, crossChecks, valuesByKey, replaceSwitch, replaceSetting} from "../domain/configuration.rules.js";
 
-export function useConfiguration() {
-  const data = React.useMemo(() => configurationRepository.load(), []);
+export const useConfiguration = () => useRemote(() => configurationRepository.load(), []);
+export const useSwitches = () => useRemote(() => configurationRepository.switches(), []);
+export const useSettings = () => useRemote(() => configurationRepository.settings(), []);
+export const useConfigPermissions = usePermissions;
+
+export const useSetSwitch = remote => useAction((key, enabled, reason, message) => configurationRepository.setSwitch(key, enabled, reason, message), w => remote.update(list => replaceSwitch(list, w)));
+const settingShown = remote => s => remote.update(list => replaceSetting(list, s));
+export const useSetSetting = remote => useAction((key, value, reason) => configurationRepository.setSetting(key, value, reason), settingShown(remote));
+export const useSettingOverride = remote => useAction((key, organizationId, value, reason) => configurationRepository.setOverride(key, organizationId, value, reason), settingShown(remote));
+
+// Sample mode only: the design's settings, the filter, and editing one value at a time. Nothing is saved.
+export function useSampleConfiguration(data) {
   const [groups, setGroups] = React.useState(data.GROUPS);
   const [switches, setSwitches] = React.useState(data.SWITCHES);
   const [filter, setFilter] = React.useState("all");
