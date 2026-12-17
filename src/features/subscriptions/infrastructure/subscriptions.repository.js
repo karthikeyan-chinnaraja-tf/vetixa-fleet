@@ -1,17 +1,17 @@
-// subscriptions.repository.js — mock adapter. Real rows live in platform.subscriptions, kept in step with the payment provider.
-import {SUBSCRIPTIONS} from "../../../shared/infrastructure/mockSubscriptions.js";
-import {orgByCode} from "../../../shared/infrastructure/orgLookup.js";
-
-const CHANGES = [
-  {org: "Sunrise Animal Clinics", what: "Added AI form drafts", when: "3 days ago", by: "owner, in the clinic app"},
-  {org: "Cedar & Paw", what: "Upgrade to Growth booked for 01 Jan", when: "5 days ago", by: "s.iyer"},
-  {org: "Ridgeline Animal Hospital", what: "Annual cycle from 02 Jan", when: "1 week ago", by: "a.menon"},
-  {org: "Peakside Veterinary", what: "Suspended after a call to the owner", when: "11 days ago", by: "k.thomas"},
-];
+// subscriptions.repository.js — one row per organization: its subscription and where it stands on paying.
+// The admin API in api mode; subscriptions.sample.js in sample mode.
+import {isSampleMode} from "../../../shared/infrastructure/adminApi.js";
+import {loadBilling, setSubscription, cancelSubscription} from "../../../shared/infrastructure/billing.js";
+import {loadOrganizationChoices} from "../../../shared/infrastructure/organizationsDirectory.js";
+import {sampleSubscriptions} from "./subscriptions.sample.js";
 
 export const subscriptionsRepository = {
-  load: () => ({
-    subs: Object.entries(SUBSCRIPTIONS).map(([code, s]) => ({code, org: orgByCode(code), ...s})),
-    CHANGES,
-  }),
+  // The organizations' route words come from the organization list, so a row can link to its Subscription tab.
+  load: async () => {
+    if (isSampleMode()) return sampleSubscriptions();
+    const [standings, orgs] = await Promise.all([loadBilling(), loadOrganizationChoices()]);
+    return {source: "api", standings: standings.map(s => ({...s, slug: (orgs.find(o => o.id === s.organizationId) || {}).slug || null}))};
+  },
+  set: (organizationId, input) => setSubscription(organizationId, input),
+  cancel: (organizationId, reason) => cancelSubscription(organizationId, reason),
 };

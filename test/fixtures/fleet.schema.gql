@@ -14,6 +14,7 @@ schema {
 
 # AppSync built-in scalars
 scalar AWSDateTime
+scalar AWSDate
 scalar AWSJSON
 
 enum FleetRole {
@@ -945,6 +946,109 @@ input FleetDataRequestInput {
   note: String
 }
 
+"""One flat price per clinic per month (D10). Amounts are in paise."""
+type FleetSubscription {
+  organizationId: ID!
+  organizationName: String!
+  pricePerClinicPaise: Int!
+  currency: String!
+  startsOn: AWSDate!
+  trialEndsOn: AWSDate
+  """ACTIVE or CANCELLED."""
+  status: String!
+  notes: String
+  cancelledAt: AWSDateTime
+  cancelReason: String
+  """Clinics that are active today, and what a month of them costs at this price, before tax."""
+  activeClinics: Int!
+  monthlyAmountPaise: Float!
+  createdByEmail: String!
+  """Who last set or cancelled it; null if nobody has since it was created."""
+  changedByEmail: String
+  updatedAt: AWSDateTime!
+}
+
+input FleetSubscriptionInput {
+  pricePerClinicPaise: Int!
+  startsOn: AWSDate!
+  trialEndsOn: AWSDate
+  notes: String
+}
+
+enum FleetInvoiceStatus {
+  ISSUED
+  PAID
+  VOID
+}
+
+"""An invoice raised in the accounting tool, recorded in Fleet by hand. Amounts are in paise."""
+type FleetInvoice {
+  id: ID!
+  organizationId: ID!
+  organizationName: String!
+  number: String!
+  periodStart: AWSDate!
+  periodEnd: AWSDate!
+  clinicCount: Int!
+  amountPaise: Float!
+  taxPaise: Float!
+  totalPaise: Float!
+  issuedOn: AWSDate!
+  dueOn: AWSDate!
+  status: FleetInvoiceStatus!
+  """Days past due while still unpaid; null otherwise."""
+  overdueDays: Int
+  paidOn: AWSDate
+  paymentReference: String
+  voidReason: String
+  createdByEmail: String!
+  createdAt: AWSDateTime!
+}
+
+input FleetInvoiceInput {
+  organizationId: ID!
+  number: String!
+  periodStart: AWSDate!
+  periodEnd: AWSDate!
+  clinicCount: Int!
+  amountPaise: Float!
+  taxPaise: Float!
+  issuedOn: AWSDate!
+  dueOn: AWSDate!
+}
+
+"""Where one organization stands on paying, and what the clinic API does about it."""
+type FleetBillingStanding {
+  organizationId: ID!
+  organizationName: String!
+  organizationStatus: FleetOrganizationStatus!
+  subscription: FleetSubscription
+  openInvoices: Int!
+  openAmountPaise: Float!
+  overdueInvoices: Int!
+  """The billing.restrictAfterDays setting for this organization."""
+  restrictAfterDays: Int!
+  """Since this day, SMS is stopped and new seats and clinics are refused. Null while not restricted."""
+  restrictedSince: AWSDate
+  """Since then, the clinic app is read only once each device has drained. Null unless suspended."""
+  suspendedAt: AWSDateTime
+}
+
+"""Counted from the organization's own records, now."""
+type FleetUsage {
+  organizationId: ID!
+  organizationName: String!
+  activeClinics: Int!
+  """People who can sign in: active users with a sign-in."""
+  seats: Int!
+  storageBytes: Float!
+  monthStart: AWSDate!
+  """Messages sent since monthStart, by channel."""
+  emailsThisMonth: Int!
+  smsThisMonth: Int!
+  whatsappThisMonth: Int!
+}
+
 type Query {
   me: FleetMe!
   team: [FleetStaffMember!]!
@@ -990,7 +1094,16 @@ type Query {
   supportSessions(organizationId: ID): [FleetSupportSession!]!
   """Viewer and up. Newest first."""
   dataRequests(status: FleetDataRequestStatus): [FleetDataRequest!]!
+  """Viewer and up. One row per organization that is not deleted."""
+  billing: [FleetBillingStanding!]!
+  """Viewer and up. The newest 500, newest first. An unknown organization is NOT_FOUND."""
+  invoices(organizationId: ID, status: FleetInvoiceStatus): [FleetInvoice!]!
+  """Viewer and up."""
+  usage(organizationId: ID!): FleetUsage!
+  """Viewer and up. One row per built organization that is not deleted."""
+  usageOverview: [FleetUsage!]!
 }
+
 
 
 type Mutation {
@@ -1061,5 +1174,18 @@ type Mutation {
   createDataRequest(input: FleetDataRequestInput!): FleetDataRequest!
   """Ops and Engineer. DONE and REFUSED close it; a closed request does not reopen."""
   updateDataRequest(id: ID!, status: FleetDataRequestStatus!, note: String): FleetDataRequest!
+  """Ops and Engineer. Creates or changes the organization's subscription."""
+  setSubscription(organizationId: ID!, input: FleetSubscriptionInput!): FleetSubscription!
+  """Ops and Engineer, a reason."""
+  cancelSubscription(organizationId: ID!, reason: String!): FleetSubscription!
+  """Ops and Engineer. The number must be the accounting tool's, and unique."""
+  recordInvoice(input: FleetInvoiceInput!): FleetInvoice!
+  """Ops and Engineer. Only an issued invoice; paid on or after the day it was issued, and not in the future."""
+  markInvoicePaid(id: ID!, paidOn: AWSDate!, reference: String!): FleetInvoice!
+  """Ops and Engineer, a reason. Only an issued invoice."""
+  voidInvoice(id: ID!, reason: String!): FleetInvoice!
+  """Ops and Engineer, a reason. Only an issued invoice; moves the day the restriction counts from."""
+  changeInvoiceDueDate(id: ID!, dueOn: AWSDate!, reason: String!): FleetInvoice!
 }
+
 

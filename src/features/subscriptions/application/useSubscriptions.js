@@ -1,11 +1,22 @@
-// useSubscriptions.js — prices each subscription and totals the recurring revenue.
+// useSubscriptions.js — the page's use cases: every organization's subscription and standing, setting one up or
+// changing it, and cancelling it. Sample mode prices the earlier plan design instead.
+import {useRemote} from "../../../shared/application/useRemote.js";
+import {useAction} from "../../../shared/application/useAction.js";
+import {usePermissions} from "../../../shared/application/permissions.js";
 import {subscriptionsRepository} from "../infrastructure/subscriptions.repository.js";
-import {monthlyNet, listPrice, subscriptionFilters} from "../domain/subscriptions.rules.js";
+import {monthlyNet, listPrice, subscriptionFilters, withSubscription} from "../domain/subscriptions.rules.js";
 import {SUB_STATUS, inr} from "../../../shared/domain/subscription.js";
 import {moduleById} from "../../../shared/domain/modules.js";
 
-export function useSubscriptions() {
-  const {subs, CHANGES} = subscriptionsRepository.load();
+export const useSubscriptions = () => useRemote(() => subscriptionsRepository.load(), []);
+export const useSubscriptionPermissions = usePermissions;
+
+const shown = remote => sub => remote.update(page => ({...page, standings: withSubscription(page.standings, sub)}));
+export const useSetSubscription = remote => useAction((organizationId, input) => subscriptionsRepository.set(organizationId, input), shown(remote));
+export const useCancelSubscription = remote => useAction((organizationId, reason) => subscriptionsRepository.cancel(organizationId, reason), shown(remote));
+
+// Sample mode only.
+export function sampleSubscriptionsView({subs, CHANGES}) {
   const rows = subs.map(s => ({
     ...s, state: SUB_STATUS[s.status], mrr: monthlyNet(s), price: listPrice(s),
     addonNames: s.addons.map(id => moduleById(id).name),

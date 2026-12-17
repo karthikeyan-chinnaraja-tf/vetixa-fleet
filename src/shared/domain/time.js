@@ -37,3 +37,31 @@ export function dayBoundary(day, end) {
   const at = end ? new Date(y, m - 1, d, 23, 59, 59, 999) : new Date(y, m - 1, d, 0, 0, 0, 0);
   return Number.isNaN(at.getTime()) ? null : at.toISOString();
 }
+
+// A calendar day from the API (AWSDate, YYYY-MM-DD). It has no time zone, so it is read and shown as written.
+const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const dayTime = day => {
+  const m = DAY.exec(day || "");
+  if (!m) return null;
+  const t = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return new Date(t).toISOString().slice(0, 10) === day ? t : null;
+};
+export const isDay = day => dayTime(day) != null;
+export function formatDay(day) {
+  const t = dayTime(day);
+  return t == null ? "" : fmt({day: "2-digit", month: "short", year: "numeric"}, "UTC").format(t);
+}
+export function addDays(day, n) {
+  const t = dayTime(day);
+  return t == null ? null : new Date(t + n * 86400000).toISOString().slice(0, 10);
+}
+export const daysBetween = (from, to) => {
+  const a = dayTime(from);
+  const b = dayTime(to);
+  return a == null || b == null ? null : Math.round((b - a) / 86400000);
+};
+// Today in the viewer's own calendar.
+export function todayDay(d = new Date()) {
+  const pad = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}

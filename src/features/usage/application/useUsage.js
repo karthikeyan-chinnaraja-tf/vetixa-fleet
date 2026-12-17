@@ -1,12 +1,17 @@
-// useUsage.js — joins usage with plan limits and works out each org's state and the fleet totals.
+// useUsage.js — the page's use cases: every organization's usage, and one organization counted again on request.
+// Sample mode measures the earlier plan design instead.
+import {useRemote} from "../../../shared/application/useRemote.js";
 import {usageRepository} from "../infrastructure/usage.repository.js";
 import {PLAN_LIMITS} from "../../../shared/domain/plans.js";
 import {meterTones, usageState} from "../domain/usage.rules.js";
 
+export const useUsage = () => useRemote(() => usageRepository.load(), []);
+export const useOrganizationUsage = organizationId => useRemote(() => (organizationId ? usageRepository.organization(organizationId) : null), [organizationId]);
+
 const sum = (rows, key) => rows.reduce((a, r) => a + r.used[key], 0);
 
-export function useUsage() {
-  const {rows, TOPUPS} = usageRepository.load();
+// Sample mode only.
+export function sampleUsageView({rows, TOPUPS}) {
   const orgs = rows.map(r => {
     const limits = PLAN_LIMITS[r.plan];
     const tones = meterTones(r.used, limits);

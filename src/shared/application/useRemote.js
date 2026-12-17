@@ -1,6 +1,7 @@
 // useRemote.js — loads something a page needs and says where the load stands.
 //   useRemote(loader, deps)        one value:  {status, data, error, reload, update}
 //   usePaged(loadPage, deps)       a cursor-paged list: {status, items, error, hasMore, loadingMore, moreError, loadMore, reload}
+//   useLastReady(remote)           what a remote last loaded, kept while it loads again
 // status is "loading", "error" or "ready". The reducers are plain functions so they can be tested without a DOM.
 import React from "react";
 
@@ -73,4 +74,11 @@ export function usePaged(loadPage, deps = []) {
   };
   const reload = React.useCallback(() => setAttempt(n => n + 1), []);
   return {status: state.status, items: state.items, error: state.error, hasMore: !!state.cursor, loadingMore: state.loadingMore, moreError: state.moreError, loadMore, reload};
+}
+
+// Kept while the remote loads again, so a form that reads it is not cleared by a reload.
+export function useLastReady(remote) {
+  const last = React.useRef(null);
+  if (remote.status === "ready") last.current = remote.data;
+  return last.current;
 }

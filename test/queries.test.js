@@ -30,6 +30,7 @@ import {CREATE_FLAG, UPDATE_FLAG, ARCHIVE_FLAG} from "../src/features/flags/infr
 import {ANNOUNCEMENTS_QUERY, CREATE_ANNOUNCEMENT, UPDATE_ANNOUNCEMENT, PUBLISH_ANNOUNCEMENT, WITHDRAW_ANNOUNCEMENT} from "../src/features/announcements/infrastructure/announcements.repository.js";
 import {DATA_REQUESTS_QUERY, CREATE_DATA_REQUEST, UPDATE_DATA_REQUEST} from "../src/features/data-requests/infrastructure/data-requests.repository.js";
 import {SWITCHES_QUERY, SET_SWITCH} from "../src/features/configuration/infrastructure/configuration.repository.js";
+import {BILLING_QUERY, SET_SUBSCRIPTION, CANCEL_SUBSCRIPTION, INVOICES_QUERY, RECORD_INVOICE, MARK_INVOICE_PAID, VOID_INVOICE, CHANGE_INVOICE_DUE_DATE, USAGE_QUERY, USAGE_OVERVIEW_QUERY} from "../src/shared/infrastructure/billing.js";
 
 const schema = parseSchema(readFileSync(new URL("./fixtures/fleet.schema.gql", import.meta.url), "utf8"));
 const check = document => validateOperation(schema, parseOperation(document));
@@ -45,6 +46,7 @@ const DOCUMENTS = {
   FLEET_SETTINGS_QUERY, SET_SETTING, SET_SETTING_OVERRIDE, SUPPORT_SESSIONS_QUERY, SWITCHES_QUERY, SET_SWITCH,
   ANNOUNCEMENTS_QUERY, CREATE_ANNOUNCEMENT, UPDATE_ANNOUNCEMENT, PUBLISH_ANNOUNCEMENT, WITHDRAW_ANNOUNCEMENT,
   DATA_REQUESTS_QUERY, CREATE_DATA_REQUEST, UPDATE_DATA_REQUEST, SUPPORT_ORGS_QUERY, OPEN_SUPPORT_SESSION, CLOSE_SUPPORT_SESSION, SUPPORT_LOOKUP,
+  BILLING_QUERY, SET_SUBSCRIPTION, CANCEL_SUBSCRIPTION, INVOICES_QUERY, RECORD_INVOICE, MARK_INVOICE_PAID, VOID_INVOICE, CHANGE_INVOICE_DUE_DATE, USAGE_QUERY, USAGE_OVERVIEW_QUERY,
 };
 
 for (const [name, document] of Object.entries(DOCUMENTS)) {
@@ -58,12 +60,12 @@ test("the app only uses fields the SDL has, and every root field it calls is lis
   for (const document of Object.values(DOCUMENTS)) for (const s of parseOperation(document).selections) roots.add(s.name);
   for (const name of roots) assert.ok([...sdlRoots("Query"), ...sdlRoots("Mutation")].includes(name), name);
   assert.deepEqual([...roots].sort(), [
-    "activity", "announcements", "appReleases", "approvals", "archiveFeatureFlag", "auditEvents", "backupOverview", "backups", "closeSupportSession", "createAnnouncement", "createDataRequest", "createFeatureFlag", "dataAccessEvents", "dataRequests", "decideApproval", "devices", "featureFlags", "fleetSwitches",
-    "inviteOrganizationOwner", "jobRuns", "jobs", "markOrganizationLive", "me", "migrations", "openSupportSession", "operations",
+    "activity", "announcements", "appReleases", "approvals", "archiveFeatureFlag", "auditEvents", "backupOverview", "backups", "billing", "cancelSubscription", "changeInvoiceDueDate", "closeSupportSession", "createAnnouncement", "createDataRequest", "createFeatureFlag", "dataAccessEvents", "dataRequests", "decideApproval", "devices", "featureFlags", "fleetSwitches",
+    "inviteOrganizationOwner", "invoices", "jobRuns", "jobs", "markInvoicePaid", "markOrganizationLive", "me", "migrations", "openSupportSession", "operations",
     "organization", "organizations", "overview", "provisionOrganization", "provisioning", "publishAnnouncement", "queues",
-    "referenceData", "requestApproval", "resumeOrganization", "retryProvisioning", "runMigrations", "savePreferences", "securityEvents", "securitySummary",
-    "setFlagOverride", "setFleetSwitch", "setOrganizationRing", "setSetting", "setSettingOverride", "settings", "supportLookup", "supportSessions", "suspendOrganization",
-    "syncFailures", "syncSummary", "team", "updateAnnouncement", "updateDataRequest", "updateFeatureFlag", "withdrawAnnouncement",
+    "recordInvoice", "referenceData", "requestApproval", "resumeOrganization", "retryProvisioning", "runMigrations", "savePreferences", "securityEvents", "securitySummary",
+    "setFlagOverride", "setFleetSwitch", "setOrganizationRing", "setSetting", "setSettingOverride", "setSubscription", "settings", "supportLookup", "supportSessions", "suspendOrganization",
+    "syncFailures", "syncSummary", "team", "updateAnnouncement", "updateDataRequest", "updateFeatureFlag", "usage", "usageOverview", "voidInvoice", "withdrawAnnouncement",
   ]);
 });
 
@@ -93,4 +95,12 @@ test("the checker refuses what the real API would refuse", () => {
   refused("query { nothingHere }", /no field nothingHere on Query/);
   refused("query Q($f: FleetAuditFilter) { auditEvents(filter: $f) { nextCursor } }", /\$f is FleetAuditFilter but filter is FleetAuditFilter!/);
   refused("query Q($id: ID!) { organizations { id } }", /\$id is declared and never used/);
+});
+
+test("the checker refuses a phase 5 request the real API would refuse", () => {
+  const refused = (document, pattern) => assert.match(check(document).join("\n"), pattern);
+  refused("query { invoices { id plan } }", /no field plan on FleetInvoice/);
+  refused("query { usage { seats } }", /argument organizationId is required/);
+  refused("mutation Q($d: String!) { markInvoicePaid(id: \"x\", paidOn: $d, reference: \"r\") { id } }", /\$d is String! but paidOn is AWSDate!/);
+  refused("query { billing { subscription } }", /needs a selection/);
 });

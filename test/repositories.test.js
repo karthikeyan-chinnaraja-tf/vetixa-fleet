@@ -27,6 +27,9 @@ import {announcementsRepository} from "../src/features/announcements/infrastruct
 import {dataRequestsRepository} from "../src/features/data-requests/infrastructure/data-requests.repository.js";
 import {configurationRepository} from "../src/features/configuration/infrastructure/configuration.repository.js";
 import {deviceThresholds} from "../src/shared/domain/deviceState.js";
+import {subscriptionsRepository} from "../src/features/subscriptions/infrastructure/subscriptions.repository.js";
+import {billingRepository} from "../src/features/billing/infrastructure/billing.repository.js";
+import {usageRepository} from "../src/features/usage/infrastructure/usage.repository.js";
 
 test("organizations: one row per organization, with only what the API returns", async () => {
   useFixtureApi();
@@ -813,7 +816,7 @@ test("flags: an Engineer creates, changes, overrides and archives; the answer is
   assert.equal((await flagsRepository.create({key: "uitest_ops", description: "Ops may not", kind: "OPS", defaultEnabled: false, rolloutRing: null}).then(() => null, e => e)).code, "FORBIDDEN");
 });
 
-test("configuration: the four switches as the API states them, and the three settings with limits, who changed them and why", async () => {
+test("configuration: the four switches as the API states them, and the five settings with limits, who changed them and why", async () => {
   useFixtureApi();
   const start = await configurationRepository.load();
   assert.equal(start.source, "api");
@@ -823,7 +826,8 @@ test("configuration: the four switches as the API states them, and the three set
   assert.deepEqual(switches[2], {key: "OUTBOUND_REMINDERS", enabled: false, message: "", reason: "The SMS provider is failing; holding reminders until it recovers", changedBy: "engineer@fleet.test", changedAt: "2026-12-10T08:15:00.000Z"});
   assert.deepEqual(switches[0], {key: "MAINTENANCE_BANNER", enabled: false, message: "", reason: "", changedBy: "", changedAt: null}, "never changed: no one, no time");
   const settings = await configurationRepository.settings();
-  assert.deepEqual(settings.map(s => [s.key, s.value, s.defaultValue, s.overridable]), [["support.maxSessionMinutes", 60, 60, false], ["sync.silentAfterHours", 48, 72, true], ["sync.behindAfterMinutes", 60, 60, true]]);
+  assert.deepEqual(settings.map(s => [s.key, s.value, s.defaultValue, s.overridable]), [["support.maxSessionMinutes", 60, 60, false], ["sync.silentAfterHours", 48, 72, true], ["sync.behindAfterMinutes", 60, 60, true],
+    ["billing.restrictAfterDays", 30, 30, true], ["drain.maxHours", 72, 72, false]]);
   assert.deepEqual(settings[1], {
     key: "sync.silentAfterHours", label: "A device counts as silent after no report for", unit: "hours", min: 1, max: 720, defaultValue: 72, value: 48,
     usedBy: "Sync and queues, Fleet overview", overridable: true, reason: "Clinics open six days a week; three days hid a dead reception PC", changedBy: "engineer@fleet.test", changedAt: "2026-12-05T07:00:00.000Z",
@@ -1001,4 +1005,139 @@ test("organization tabs: the active flags and the settings, and this organizatio
   assert.deepEqual(setting.overrides.map(o => [o.organizationId, o.value]), [[ORG_A, 30]]);
   useFixtureApi({role: "OPS"});
   assert.equal((await orgDetailRepository.flagOverride("visit_v2_flow", ORG_A, true, "Ops may not do this").then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+// ---- Phase 5: subscriptions, invoices, usage ----
+const ORG_C = "8b3f4e5d-6c7b-4081-ac9d-1e2f3a4b5c6d";
+const dayFrom = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+
+test("subscriptions: one standing per organization, its subscription priced at the clinics active today, and the restriction worked out from the invoices", async () => {
+  useFixtureApi();
+  const page = await subscriptionsRepository.load();
+  assert.equal(page.source, "api");
+  assert.deepEqual(page.standings.map(s => [s.organization, s.slug]), [["Lakeside Veterinary Group", "lakeside"], ["North Gate Animal Hospital", "northgate"], ["Peepal Tree Pet Clinic", "peepaltree"]]);
+  const [a, b, c] = page.standings;
+  assert.deepEqual(a, {
+    organizationId: ORG_A, organization: "Lakeside Veterinary Group", organizationStatus: "LIVE", slug: "lakeside",
+    subscription: {organizationId: ORG_A, organization: "Lakeside Veterinary Group", pricePerClinicPaise: 150000, currency: "INR", startsOn: "2025-04-01", trialEndsOn: null, status: "ACTIVE",
+      notes: "Agreed on a call with the owner in March", cancelledAt: null, cancelReason: "", activeClinics: 3, monthlyAmountPaise: 450000, createdBy: "ops@fleet.test", changedBy: null, updatedAt: "2026-11-02T06:00:00.000Z"},
+    openInvoices: 1, openAmountPaise: 531000, overdueInvoices: 1, restrictAfterDays: 30, restrictedSince: null, suspendedAt: null,
+  });
+  assert.deepEqual([b.subscription.trialEndsOn, b.subscription.activeClinics, b.subscription.monthlyAmountPaise, b.openInvoices], ["2098-01-31", 0, 0, 0], "an organization being set up has no active clinics");
+  assert.deepEqual([c.organizationStatus, c.overdueInvoices, c.restrictedSince, c.suspendedAt], ["SUSPENDED", 1, dayFrom(-45), "2026-10-03T06:00:00.000Z"], "75 days overdue: restricted since day 30");
+  useSampleMode();
+  const sample = await subscriptionsRepository.load();
+  assert.equal(sample.source, "sample");
+  assert.ok(sample.subs.length > 0);
+});
+
+test("subscriptions: Ops sets one up and cancels it with a reason; the API's rules on dates and reasons; a Viewer may not", async () => {
+  const api = useFixtureApi({role: "OPS"});
+  const set = await subscriptionsRepository.set(ORG_C, {pricePerClinicPaise: 180000, startsOn: "2027-01-01", trialEndsOn: null, notes: "Renewed after the call"});
+  assert.deepEqual([set.pricePerClinicPaise, set.status, set.activeClinics, set.monthlyAmountPaise, set.notes], [180000, "ACTIVE", 0, 0, "Renewed after the call"]);
+  assert.deepEqual(api.calls.at(-1).variables, {organizationId: ORG_C, input: {pricePerClinicPaise: 180000, startsOn: "2027-01-01", trialEndsOn: null, notes: "Renewed after the call"}});
+  const trial = await subscriptionsRepository.set(ORG_A, {pricePerClinicPaise: 150000, startsOn: "2027-01-10", trialEndsOn: "2027-01-01"}).then(() => null, e => e);
+  assert.deepEqual([trial.code, trial.message], ["VALIDATION_FAILED", "The trial cannot end before the subscription starts."]);
+  const short = await subscriptionsRepository.cancel(ORG_A, "too short").then(() => null, e => e);
+  assert.equal(short.code, "VALIDATION_FAILED");
+  const cancelled = await subscriptionsRepository.cancel(ORG_A, "The owner is closing the clinic");
+  assert.deepEqual([cancelled.status, cancelled.cancelReason, cancelled.monthlyAmountPaise, !!cancelled.cancelledAt], ["CANCELLED", "The owner is closing the clinic", 0, true]);
+  assert.equal((await subscriptionsRepository.cancel(ORG_A, "The owner is closing the clinic").then(() => null, e => e)).code, "CONFLICT", "only an active subscription is cancelled");
+  const again = await subscriptionsRepository.set(ORG_A, {pricePerClinicPaise: 150000, startsOn: "2025-04-01", trialEndsOn: null});
+  assert.deepEqual([again.status, again.cancelReason], ["ACTIVE", ""], "setting a cancelled subscription makes it active again");
+  useFixtureApi({role: "VIEWER"});
+  assert.equal((await subscriptionsRepository.set(ORG_A, {pricePerClinicPaise: 1, startsOn: "2027-01-01", trialEndsOn: null}).then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+test("billing: invoices newest first, amounts in paise, overdue days from the API, only the filters set are sent", async () => {
+  const api = useFixtureApi();
+  assert.deepEqual(await billingRepository.load(), {source: "api"});
+  const all = await billingRepository.invoices({organizationId: "", status: ""});
+  assert.deepEqual(api.calls.at(-1).variables, {});
+  assert.deepEqual(all.map(i => [i.number, i.status, i.overdueDays]), [["VX/26-27/0042", "ISSUED", 12], ["VX/26-27/0031", "PAID", null], ["VX/26-27/0019", "VOID", null], ["VX/26-27/0007", "ISSUED", 75]]);
+  assert.deepEqual(all[1], {
+    id: "1a7b0c11-0000-4000-8000-000000000a02", organizationId: ORG_A, organization: "Lakeside Veterinary Group", number: "VX/26-27/0031", periodStart: "2026-10-01", periodEnd: "2026-10-31",
+    clinicCount: 3, amountPaise: 450000, taxPaise: 81000, totalPaise: 531000, issuedOn: "2026-10-31", dueOn: "2026-11-15", status: "PAID", overdueDays: null, paidOn: "2026-11-12",
+    reference: "UTR 4471 2290 1183", voidReason: "", createdBy: "ops@fleet.test", createdAt: "2026-11-02T06:00:00.000Z",
+  });
+  const open = await billingRepository.invoices({organizationId: ORG_A, status: "ISSUED"});
+  assert.deepEqual(api.calls.at(-1).variables, {organizationId: ORG_A, status: "ISSUED"});
+  assert.deepEqual(open.map(i => i.number), ["VX/26-27/0042"]);
+  assert.equal((await billingRepository.standings()).length, 3);
+  useSampleMode();
+  const sample = await billingRepository.load();
+  assert.equal(sample.source, "sample");
+  assert.ok(sample.invoices.length > 0);
+});
+
+test("billing: Ops records an invoice once, marks one paid, moves a due date and voids one; the API's rules hold", async () => {
+  const api = useFixtureApi({role: "OPS"});
+  const input = {organizationId: ORG_A, number: "UI-TEST-0001", periodStart: "2026-12-01", periodEnd: "2026-12-31", clinicCount: 3, amountPaise: 450000, taxPaise: 81000, issuedOn: dayFrom(0), dueOn: dayFrom(15)};
+  const made = await billingRepository.record(input);
+  assert.deepEqual([made.number, made.status, made.totalPaise, made.overdueDays, made.createdBy], ["UI-TEST-0001", "ISSUED", 531000, null, "engineer@fleet.test"]);
+  assert.deepEqual(api.calls.at(-1).variables, {input});
+  const twice = await billingRepository.record(input).then(() => null, e => e);
+  assert.deepEqual([twice.code, twice.message], ["CONFLICT", "An invoice with that number is already recorded."]);
+  const backwards = await billingRepository.record({...input, number: "UI-TEST-0002", dueOn: dayFrom(-1)}).then(() => null, e => e);
+  assert.deepEqual([backwards.code, backwards.message], ["VALIDATION_FAILED", "The due date cannot be before the invoice was issued."]);
+  const badDay = await billingRepository.record({...input, number: "UI-TEST-0003", issuedOn: "17/12/2026"}).then(() => null, e => e);
+  assert.match(badDay.message, /must be a date like 2026-12-31/, "AppSync refuses a date that is not an AWSDate");
+  // Peepal Tree is restricted by its invoice due 75 days ago; moving the due date lifts it.
+  const restricted = "1a7b0c11-0000-4000-8000-000000000c01";
+  assert.equal((await billingRepository.standings()).find(x => x.organizationId === ORG_C).restrictedSince, dayFrom(-45));
+  const moved = await billingRepository.change("due", restricted, dayFrom(5), "Owner agreed to pay by the end of the week");
+  assert.deepEqual([moved.dueOn, moved.overdueDays], [dayFrom(5), null]);
+  assert.equal((await billingRepository.standings()).find(x => x.organizationId === ORG_C).restrictedSince, null);
+  const before = await billingRepository.change("due", restricted, "2020-01-01", "Typed the wrong year").then(() => null, e => e);
+  assert.equal(before.code, "VALIDATION_FAILED", "not to before the day it was issued");
+  const paid = await billingRepository.change("paid", "1a7b0c11-0000-4000-8000-000000000a03", dayFrom(0), "  UTR 9921 0043  ");
+  assert.deepEqual([paid.status, paid.paidOn, paid.reference, paid.overdueDays], ["PAID", dayFrom(0), "UTR 9921 0043", null]);
+  assert.equal(api.calls.at(-1).variables.reference, "UTR 9921 0043");
+  const again = await billingRepository.change("paid", "1a7b0c11-0000-4000-8000-000000000a03", dayFrom(0), "UTR 9921 0043").then(() => null, e => e);
+  assert.deepEqual([again.code, again.message], ["CONFLICT", "Only an issued invoice can be changed."]);
+  assert.equal((await billingRepository.change("void", made.id, "short").then(() => null, e => e)).code, "VALIDATION_FAILED");
+  const voided = await billingRepository.change("void", made.id, "Raised by mistake for the check");
+  assert.deepEqual([voided.status, voided.voidReason], ["VOID", "Raised by mistake for the check"]);
+  assert.equal((await billingRepository.change("due", made.id, dayFrom(30), "Too late to move it now").then(() => null, e => e)).code, "CONFLICT", "a void invoice does not move");
+  useFixtureApi({role: "VIEWER"});
+  assert.equal((await billingRepository.record({...input, number: "UI-TEST-0009"}).then(() => null, e => e)).code, "FORBIDDEN");
+  assert.equal((await billingRepository.change("void", restricted, "A Viewer may not void").then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+test("usage: one row per built organization that is not deleted, counted now; one organization alone; nothing to count before its schema is built", async () => {
+  const api = useFixtureApi();
+  const page = await usageRepository.load();
+  assert.equal(page.source, "api");
+  const month = `${new Date().toISOString().slice(0, 7)}-01`;
+  assert.deepEqual(page.rows, [
+    {organizationId: ORG_A, organization: "Lakeside Veterinary Group", activeClinics: 3, seats: 34, storageBytes: 2684354560, monthStart: month, emails: 412, sms: 0, whatsapp: 0, slug: "lakeside"},
+    {organizationId: ORG_C, organization: "Peepal Tree Pet Clinic", activeClinics: 0, seats: 6, storageBytes: 52428800, monthStart: month, emails: 0, sms: 0, whatsapp: 0, slug: "peepaltree"},
+  ]);
+  const one = await usageRepository.organization(ORG_C);
+  assert.deepEqual([one.organization, one.seats], ["Peepal Tree Pet Clinic", 6]);
+  assert.deepEqual(api.calls.at(-1).variables, {organizationId: ORG_C});
+  const unbuilt = await usageRepository.organization("7a2e3d4c-5b6a-4f70-9b8c-0d1e2f3a4b5c").then(() => null, e => e);
+  assert.deepEqual([unbuilt.code, unbuilt.message], ["CONFLICT", "That organization has no data to count yet."]);
+  useFixtureApi({empty: true});
+  assert.deepEqual((await usageRepository.load()).rows, []);
+  useSampleMode();
+  const sample = await usageRepository.load();
+  assert.equal(sample.source, "sample");
+  assert.ok(sample.rows.length > 0 && sample.TOPUPS.length > 0);
+});
+
+test("organization tabs: this organization's standing, invoices and usage; a deleted one has no standing", async () => {
+  const api = useFixtureApi({role: "OPS"});
+  const standing = await orgDetailRepository.standing(ORG_C);
+  assert.deepEqual([standing.organization, standing.restrictedSince, standing.subscription.pricePerClinicPaise], ["Peepal Tree Pet Clinic", dayFrom(-45), 120000]);
+  const invoices = await orgDetailRepository.invoices(ORG_A);
+  assert.deepEqual(api.calls.at(-1).variables, {organizationId: ORG_A});
+  assert.deepEqual(invoices.map(i => i.number), ["VX/26-27/0042", "VX/26-27/0031", "VX/26-27/0019"]);
+  assert.equal((await orgDetailRepository.usage(ORG_A)).emails, 412);
+  const sub = await orgDetailRepository.setSubscription(ORG_A, {pricePerClinicPaise: 175000, startsOn: "2027-01-01", trialEndsOn: null});
+  assert.deepEqual([sub.pricePerClinicPaise, sub.monthlyAmountPaise], [175000, 525000]);
+  const made = await orgDetailRepository.recordInvoice({organizationId: ORG_A, number: "UI-TEST-0100", periodStart: "2026-12-01", periodEnd: "2026-12-31", clinicCount: 3, amountPaise: 525000, taxPaise: 94500, issuedOn: dayFrom(0), dueOn: dayFrom(10)});
+  assert.equal((await orgDetailRepository.changeInvoice("void", made.id, "Recorded against the wrong month")).status, "VOID");
+  api.fixtures.organizations[2].status = "DELETED";
+  assert.equal(await orgDetailRepository.standing(ORG_C), null);
 });

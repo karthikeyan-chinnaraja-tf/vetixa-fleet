@@ -1,4 +1,4 @@
-# Fleet — decisions as of 17 Dec 2026 (phase 4)
+# Fleet — decisions as of 17 Dec 2026 (phase 5)
 
 Replaces the 8 Dec decisions doc where the two differ.
 
@@ -44,7 +44,7 @@ Six screens now read the Fleet admin API: Organizations, Organization (header, o
 - **Cognito sign-in is unverified.** Written and unit-tested, never run against a real user pool.
 - **Organization address.** `#org-<code>`, the organization's `code` in lower case with only letters and digits, found again from the `organizations` list. If a code has no such characters the id without hyphens is used. Assumption: codes stay unique after that reduction.
 - **Api mode opens on Organizations.** Fleet overview is still sample data, so it is not the first thing a signed-in person sees. (Changed in phase 2: api mode opens on Fleet overview again.)
-- **Organization tabs with no API** (devices and sync, subscription, configuration, flags, usage) show an "Arrives in a later phase" card in api mode, not sample data, so nothing sample sits under a real organization's name.
+- **Organization tabs with no API** (devices and sync, subscription, configuration, flags, usage) show an "Arrives in a later phase" card in api mode, not sample data, so nothing sample sits under a real organization's name. (Phase 5: every tab reads the API, so no tab shows that card.)
 - **Organization avatar colour** is picked from the code, since the API has none. The same organization gets the same colour everywhere.
 - **Reference data is per organization.** The API counts rows in one organization's schema, so the page has an organization picker and defaults to the first.
 - **Preferences are stored, not yet applied.** Console settings saves them to the person's Fleet account. Theme and side menu stay in the browser. Keys Fleet does not know are sent back unchanged.
@@ -122,7 +122,7 @@ Who may do what
 Organizations
 
 - **Words.** `PROVISIONING` keeps its phase 1 label "Onboarding". `DELETED` reads "Deleted", with a line saying sign-ins no longer work and the data is kept.
-- **Suspended is recorded, not enforced.** A suspended row says when and why, and that the clinic app does not refuse a suspended organization yet.
+- **Suspended is recorded, not enforced.** A suspended row says when and why, and that the clinic app does not refuse a suspended organization yet. (Phase 5: the API now enforces it, and the row says the clinic app is read only once each device has sent the changes it queued.)
 - **A change replaces its row** with what the API answered, so the page does not reload and the line saying what happened stays.
 
 Provisioning
@@ -193,6 +193,44 @@ Support sessions
 - **A lookup** takes a record id in the API's form, checked on the form first, and shows the fields as the API returns them (dates are the database's own text). Changes name the fields touched, never values.
 - **An organization's Audit tab** lists its sessions, read only. Sessions are opened, used and closed on Audit and access.
 
+## Phase 5: commercial on the admin API (17 Dec 2026)
+
+Subscriptions, Billing and Usage read the Fleet admin API, and an organization's Subscription and Usage tabs are real, so every tab of an organization now is. That makes twenty-one wired screens, and every query and mutation in the contract is used again. Plans and modules stays sample data: plans are future scope. The screens were built against fixtures shaped like the contract and then run in a browser against the phase 5 local admin API: a subscription set up on a test organization, an invoice numbered `UI-TEST-…` recorded (and the same number refused), its due date moved and it marked paid, usage counted again, and the three roles checked, in the cream and dark themes at three widths. Nothing has run against a deployed stage. The points below are assumptions until the team confirms them.
+
+Who may do what
+
+- **Roles mirror the API's handler map.** Viewer reads everything. Ops and Engineer set up, change and cancel a subscription, record an invoice, and mark one paid, void it or move its due date. None of these needs a fresh sign-in. Cancelling, voiding and moving a due date need a reason of at least 10 characters.
+
+Money and dates
+
+- **Amounts are paise, shown in rupees** with two decimals and Indian digit grouping, `₹4,72,000.00`, the same ₹ sign as the sample screens. They are typed in rupees (`1500`, `1,500.00`) and sent as whole paise.
+- **The price is never filled in.** Nothing defaults the price per clinic, because the price is not decided; the subscription form and both pages say so. Changing a subscription starts from the price it already has.
+- **Calendar days are shown as written.** The API's dates (`AWSDate`) are days with no time zone, so Fleet never shifts them by the viewer's zone. A payment date defaults to the viewer's today.
+
+Subscriptions
+
+- **Words.** A subscription reads Active, Cancelled, or "Trial" while its trial end is today or later (the API has no trial status). No subscription reads "No subscription".
+- **Where an organization stands**, worst first: Suspended, Restricted, Overdue, "Invoice open", "Nothing open". This order is Fleet's.
+- **Monthly** is the API's amount: the price times the clinics active today, before tax; a cancelled subscription counts nothing.
+- **Cancelling restricts nothing.** The form says it only stops the monthly amount and that suspension is on Organizations. Setting a cancelled subscription again makes it active, as the API does.
+
+Billing
+
+- **The restriction follows the invoices.** Overdue days and "restricted since" are the API's. Fleet adds only the date an overdue invoice will restrict its organization (its due date plus that organization's `billing.restrictAfterDays`) and says that paying, voiding or moving the due date prevents or lifts it. A banner names every restricted organization. Moving the due date with a reason is the way to grant an extension; there is no separate waiver.
+- **Filters go to the API** (organization and status). There is no paging: the API answers newest first and stops at 500 invoices without saying so.
+- **After a change the standings are read again**, so a lifted restriction leaves the page at once.
+- **A paid or void invoice does not change**, and the page says so.
+
+Usage
+
+- **Counted when asked.** The page and the tab count when they open and offer "Count again". Nothing is stored.
+- **Nothing is limited.** A line says quotas are future scope with plans; the quota design stays in sample mode. SMS and WhatsApp read zero, with a line saying nothing sends them yet.
+- **An organization still being set up** has nothing to count; its Usage tab says so and does not ask.
+
+Configuration
+
+- **Five settings.** `billing.restrictAfterDays` (16 to 120 days, 30 by default, an organization may have its own) and `drain.maxHours` (the same for every organization: a device drains until it reports a sync or for at most this long, named device or not) join the three from phase 4. They show on Configuration and an organization's Configuration tab with no new code.
+
 ## Tenancy and database
 
 - One schema per organization, in one database, on one production instance (`pg-prod-02`, ap-south-1).
@@ -227,7 +265,7 @@ Support sessions
 - Monthly invoice per org: plan price plus GST.
 - A payment provider collects by UPI AutoPay or card. Bank transfer, cheque and cash are recorded by hand in Fleet.
 - The accounting system issues the GST invoice and is the book of record. Fleet mirrors status.
-- Unpaid invoices follow a fixed ladder: reminders at days 3 and 7, an in-app banner at 15, read-only mode at 30, and suspension at 45 only after a call to the owner.
+- Unpaid invoices follow a fixed ladder: reminders at days 3 and 7, an in-app banner at 15, read-only mode at 30, and suspension at 45 only after a call to the owner. (Phase 5, as built: Fleet sends no reminders and has no banner; at `billing.restrictAfterDays`, 30 by default, the organization is restricted, never read only; suspension is a person's decision on Organizations.)
 - Fleet runs compact: tighter spacing than the Clinics app, same type sizes.
 
 ## Configuration (assumed in the design, not yet confirmed)

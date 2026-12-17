@@ -119,7 +119,7 @@ test("non-payment: day 30 restricts, nothing is ever read-only, and lateness alo
 });
 
 const DEFERRED = ["dataimport", "health", "incidents", "messages", "support", "adoption", "cost"];
-const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "releases", "backups", "audit", "approvals", "refdata", "appreleases", "settings", "flags", "configuration", "announcements", "datarequests"];
+const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "releases", "backups", "audit", "approvals", "refdata", "appreleases", "settings", "flags", "configuration", "announcements", "datarequests", "subscriptions", "billing", "usage"];
 const menuIds = (mode, active) => menuFor(mode, active).flatMap(g => g.items.map(it => it.id));
 
 test("the seven deferred screens are not in the menu in either mode, and are still known pages", () => {
@@ -199,7 +199,7 @@ test("reference totals and clinic status pills", () => {
   assert.deepEqual(referenceTotals({datasets: [{rows: 5, clinicAdded: 1}, {rows: 7, clinicAdded: 0}], pendingCount: 2}), {datasets: 2, rows: 12, clinicAdded: 1, pending: 2});
   assert.deepEqual([statusTone("ACTIVE"), statusTone("PENDING"), statusTone("INACTIVE"), statusTone("SOMETHING_NEW")], ["ok", "info", "idle", "idle"]);
   assert.deepEqual([statusLabel("PENDING_SETUP"), statusLabel(null)], ["pending setup", "unknown"]);
-  assert.deepEqual(WIRED_TABS, ["overview", "clinics", "sync", "config", "flags", "audit"]);
+  assert.deepEqual(WIRED_TABS, ["overview", "clinics", "sync", "subscription", "config", "flags", "usage", "audit"]);
 });
 
 // ---- Phase 2: telemetry ----
@@ -391,7 +391,7 @@ test("roles: Viewer < Ops < Engineer, and an unknown role can do nothing", () =>
 });
 
 test("roles: each change has the role the admin API's handler map gives it", () => {
-  assert.deepEqual(Object.entries(ACTION_ROLE).filter(([, r]) => r === "OPS").map(([a]) => a).sort(), ["announce", "dataRequest", "inviteOwner", "markLive", "openSupport", "provision", "resume", "retryProvisioning", "suspend"]);
+  assert.deepEqual(Object.entries(ACTION_ROLE).filter(([, r]) => r === "OPS").map(([a]) => a).sort(), ["announce", "dataRequest", "inviteOwner", "invoice", "markLive", "openSupport", "provision", "resume", "retryProvisioning", "subscription", "suspend"]);
   assert.deepEqual(Object.entries(ACTION_ROLE).filter(([, r]) => r === "ENGINEER").map(([a]) => a).sort(), ["archiveFlag", "changeFlag", "createFlag", "decideApproval", "overrideFlag", "overrideSetting", "requestApproval", "runMigrations", "setRing", "setSetting", "setSwitch"]);
   assert.ok(canDo("OPS", "suspend") && !canDo("OPS", "setRing") && !canDo("VIEWER", "provision") && canDo("ENGINEER", "decideApproval"));
   assert.equal(canDo("ENGINEER", "dropEverything"), false);
@@ -699,4 +699,98 @@ test("an organization's flags: what each gives it and why, archived flags left o
   assert.deepEqual(rows.map(r => [r.flag.key, r.on, r.source]), [["a", true, "ring"], ["b", true, "default"], ["c", true, "override"], ["d", false, "default"]]);
   assert.deepEqual(rows.map(r => orgFlagWhy(r, org)), ["Ring 1 is in the flag's rollout.", "Ring 1 is outside the rollout, so the default applies.", "An override for this organization.", "The flag's default."]);
   assert.deepEqual(orgFlagCounts(rows), {on: 3, overrides: 1, total: 4});
+});
+
+// ---- Phase 5: money, subscriptions, invoices and the restriction ----
+import {money, paiseFrom, rupeeText, subscriptionState, standingState, invoiceStatus, invoiceTone, overdueWords, restrictionDay, restricts,
+  subscriptionProblems, toSubscriptionInput, emptySubscription, invoiceProblems, toInvoiceInput, emptyInvoice, paidProblems, dueDateProblem, storageLabel} from "../src/shared/domain/commercial.js";
+import {formatDay, addDays, daysBetween, isDay, todayDay} from "../src/shared/domain/time.js";
+
+test("money: paise as rupees with two decimals and Indian grouping; typed rupees back to whole paise", () => {
+  assert.equal(money(47200000), "₹4,72,000.00");
+  assert.equal(money(150050), "₹1,500.50");
+  assert.equal(money(5), "₹0.05");
+  assert.equal(money(0), "₹0.00");
+  assert.equal(money(12345, "USD"), "USD 123.45");
+  assert.equal(money(null), "");
+  assert.equal(paiseFrom("1,500"), 150000);
+  assert.equal(paiseFrom(" ₹ 4,72,000.5 "), 47200050);
+  assert.equal(paiseFrom("0"), 0);
+  for (const bad of ["", "abc", "-5", "1.234", "1e3", "1,50.0.0"]) assert.equal(paiseFrom(bad), null, bad);
+  assert.equal(rupeeText(150000), "1500.00");
+});
+
+test("calendar days: shown as written, with no time zone to shift them", () => {
+  assert.equal(formatDay("2026-12-01"), "01 Dec 2026");
+  assert.equal(formatDay("2026-02-30"), "", "not a real day");
+  assert.equal(addDays("2026-12-17", 30), "2027-01-16");
+  assert.equal(daysBetween("2026-12-01", "2026-12-17"), 16);
+  assert.ok(isDay(todayDay()) && !isDay("17/12/2026"));
+});
+
+test("a subscription's state: none, cancelled, a trial still running, active", () => {
+  assert.equal(subscriptionState(null, "2026-12-17").label, "No subscription");
+  assert.equal(subscriptionState({status: "CANCELLED"}, "2026-12-17").label, "Cancelled");
+  assert.equal(subscriptionState({status: "ACTIVE", trialEndsOn: "2026-12-17"}, "2026-12-17").label, "Trial");
+  assert.equal(subscriptionState({status: "ACTIVE", trialEndsOn: "2026-12-16"}, "2026-12-17").label, "Active");
+});
+
+test("where an organization stands: suspended, then restricted, then overdue, then open", () => {
+  const base = {organizationStatus: "LIVE", suspendedAt: null, restrictedSince: null, overdueInvoices: 0, openInvoices: 0};
+  assert.equal(standingState(base).label, "Nothing open");
+  assert.equal(standingState({...base, openInvoices: 1}).label, "Invoice open");
+  assert.equal(standingState({...base, openInvoices: 1, overdueInvoices: 1}).label, "Overdue");
+  assert.equal(standingState({...base, restrictedSince: "2026-12-01"}).label, "Restricted");
+  assert.equal(standingState({...base, restrictedSince: "2026-12-01", organizationStatus: "SUSPENDED", suspendedAt: "x"}).label, "Suspended");
+});
+
+test("an overdue invoice says when it restricts its organization, and that paying, voiding or moving it prevents that", () => {
+  const inv = {status: "ISSUED", dueOn: "2026-12-05", overdueDays: 12};
+  assert.equal(restrictionDay(inv, 30), "2027-01-04");
+  assert.equal(invoiceTone(inv, 30), "warn");
+  assert.equal(overdueWords(inv, 30), "12 days overdue. Unless it is paid, voided or its due date moves, the organization is restricted from 04 Jan 2027.");
+  const late = {status: "ISSUED", dueOn: "2026-10-03", overdueDays: 75};
+  assert.ok(restricts(late, 30) && invoiceTone(late, 30) === "crit");
+  assert.equal(overdueWords(late, 30), "75 days overdue. Restricted since 02 Nov 2026: no new staff invites, no new clinics, no SMS.");
+  assert.equal(overdueWords({status: "PAID", dueOn: "2026-10-03", overdueDays: null}, 30), "");
+  assert.equal(overdueWords(inv, null), "12 days overdue", "no setting known: only the days");
+  assert.equal(invoiceStatus("VOID").label, "Void");
+  assert.equal(invoiceStatus("LOST").label, "LOST");
+});
+
+test("subscription form: a typed price, a start, a trial not before the start; nothing is filled in for a new one", () => {
+  assert.deepEqual(emptySubscription(null), {price: "", startsOn: "", trialEndsOn: "", notes: ""});
+  assert.deepEqual(Object.keys(subscriptionProblems(emptySubscription(null))).sort(), ["price", "startsOn"]);
+  const form = {price: "1,500", startsOn: "2027-01-01", trialEndsOn: "2026-12-01", notes: ""};
+  assert.equal(subscriptionProblems(form).trialEndsOn, "The trial cannot end before the subscription starts.");
+  assert.match(subscriptionProblems({...form, price: "20,00,000"}).price, /At most ₹10,00,000.00/);
+  assert.deepEqual(toSubscriptionInput({...form, trialEndsOn: "", notes: "  agreed  "}), {pricePerClinicPaise: 150000, startsOn: "2027-01-01", trialEndsOn: null, notes: "agreed"});
+  assert.deepEqual(emptySubscription({pricePerClinicPaise: 150000, startsOn: "2025-04-01", trialEndsOn: null, notes: ""}).price, "1500.00", "a change starts from the price it has");
+});
+
+test("invoice form: every field the API needs, dates in order, amounts in paise", () => {
+  assert.equal(Object.keys(invoiceProblems(emptyInvoice())).length, 9);
+  const form = {organizationId: "o", number: " VX/1 ", periodStart: "2026-12-01", periodEnd: "2026-11-30", clinicCount: "3", amount: "4,500", tax: "810", issuedOn: "2026-12-10", dueOn: "2026-12-09"};
+  assert.deepEqual(invoiceProblems(form), {periodEnd: "The period cannot end before it starts.", dueOn: "The due date cannot be before the invoice was issued."});
+  const ok = {...form, periodEnd: "2026-12-31", dueOn: "2026-12-25"};
+  assert.deepEqual(invoiceProblems(ok), {});
+  assert.deepEqual(toInvoiceInput(ok), {organizationId: "o", number: "VX/1", periodStart: "2026-12-01", periodEnd: "2026-12-31", clinicCount: 3, amountPaise: 450000, taxPaise: 81000, issuedOn: "2026-12-10", dueOn: "2026-12-25"});
+  assert.ok(invoiceProblems({...ok, clinicCount: "2.5"}).clinicCount && invoiceProblems({...ok, tax: ""}).tax);
+});
+
+test("paying and moving an invoice: a date, a reference, and never before it was issued", () => {
+  const inv = {issuedOn: "2026-12-01", dueOn: "2026-12-15"};
+  assert.deepEqual(paidProblems({paidOn: "2026-12-10", reference: "UTR 1"}, inv), {});
+  assert.ok(paidProblems({paidOn: "2026-11-30", reference: "UT"}, inv).paidOn && paidProblems({paidOn: "2026-12-10", reference: "UT"}, inv).reference);
+  assert.equal(dueDateProblem(inv, "2026-11-30"), "The due date cannot be before the invoice was issued.");
+  assert.equal(dueDateProblem(inv, "2026-12-15"), "That is the due date it has now.");
+  assert.equal(dueDateProblem(inv, "2027-01-15"), null);
+  assert.equal(storageLabel(2684354560), "2.5 GB");
+  assert.equal(storageLabel(0), "0 B");
+});
+
+test("billing changes are Ops and up, with no fresh sign-in", () => {
+  assert.ok(canDo("OPS", "subscription") && canDo("OPS", "invoice") && canDo("ENGINEER", "invoice"));
+  assert.ok(!canDo("VIEWER", "subscription") && !canDo("VIEWER", "invoice"));
+  assert.ok(!NEEDS_FRESH_SIGN_IN.includes("subscription") && !NEEDS_FRESH_SIGN_IN.includes("invoice"));
 });

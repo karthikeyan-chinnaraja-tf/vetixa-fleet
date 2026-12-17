@@ -20,10 +20,10 @@ import {FIXTURE_ORG} from "../test/fixtures/fleetFixtures.js";
 
 const SDL = readFileSync("test/fixtures/fleet.schema.gql", "utf8");
 const WIRED = ["overview", "organizations", "provisioning", "releases", "backups", "approvals", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings",
-  "flags", "configuration", "announcements", "data-requests"];
+  "flags", "configuration", "announcements", "data-requests", "subscriptions", "billing", "usage"];
 const ORG_ROUTES = orgRouteNames(FIXTURE_ORG.slug);
 // An organization that is still being set up: no clinics, no devices, nothing reported.
-const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync"];
+const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync", "org-northgate-usage", "org-northgate-subscription"];
 const API_ROUTES = [...ROUTE_NAMES.filter(n => !n.startsWith("org-")), ...ORG_ROUTES, ...NEW_ORG_ROUTES];
 const WIRED_ROUTES = [...WIRED, ...ORG_ROUTES];
 const isWired = name => WIRED.includes(name) || name.startsWith("org-");
@@ -129,12 +129,18 @@ const SHOWS = {
   "configuration": "Clinics open six days a week; three days hid a dead reception PC",
   "announcements": "Maintenance on Saturday night",
   "data-requests": "DR-0003",
+  "subscriptions": "₹1,500.00",
+  "billing": "VX/26-27/0042",
+  "usage": "2.5 GB",
   [ORG_ROUTES[0]]: "org_lakeside",
   "org-northgate": "org_north_gate",
   "org-northgate-sync": "No device in this organization has reported yet.",
+  "org-northgate-usage": "Nothing to count until this organization's schema is built.",
+  "org-northgate-subscription": "No invoice has been recorded for this organization.",
 };
 const ORG_TAB_SHOWS = {clinics: "Lakeside Exotics Kochi", audit: "The owner says a vaccination reminder never went out", sync: "ROW_VERSION_STALE",
-  flags: "Trial agreed with the owner in writing", config: "A 24-hour hospital; we want to hear within a day"};
+  flags: "Trial agreed with the owner in writing", config: "A 24-hour hospital; we want to hear within a day",
+  subscription: "VX/26-27/0042", usage: "2.5 GB"};
 const orgTabShows = name => ORG_TAB_SHOWS[name.split("-").pop()] || "Lakeside Veterinary Group";
 // Text that must never reach a page that reads the API: the sample numbers of the design.
 const SAMPLE_ONLY = {
@@ -150,7 +156,12 @@ const SAMPLE_ONLY = {
   "configuration": ["Consistency checks", "Trial length", "a.menon", "Point-in-time recovery window", "Data imports may run"],
   "announcements": ["Banner · email", "WhatsApp to owners", "Invoice format changes from January", "Ask users to acknowledge"],
   "data-requests": ["DR-0031", "Retention · Maple Vet Group", "Run the next step", "Audio for AI drafts"],
+  "usage": ["Top-ups and overrides", "Near limit", "What happens at the limit", "Harborview", "Export CSV"],
+  "billing": ["UPI AutoPay", "Debit failed", "Coming up", "Record and send receipt", "VX/26-27/0412", "Send reminder"],
+  "subscriptions": ["Recurring revenue", "Sunrise Animal Clinics", "Past due or worse", "Annual cycle from 02 Jan", "Switch to annual"],
   "audit": ["Arrives in a later phase", "Cedar & Paw", "last 7 days"],
+  [`org-${FIXTURE_ORG.slug}-subscription`]: ["Switch to annual", "Cancel at period end", "Granted free", "Arrives in a later phase"],
+  [`org-${FIXTURE_ORG.slug}-usage`]: ["Top-ups and overrides", "Last 6 months", "Billing cycle", "Arrives in a later phase"],
 };
 
 // Loads a page, makes one query fail, clicks the first "Load more" whose list that query feeds, and checks that
@@ -253,8 +264,8 @@ const CHANGES = [
     await fill(host, "textarea", "Owner asked us to pause the account");
     await press(host, "Suspend");
     must(mutationsSent(api).some(c => /suspendOrganization/.test(c.query) && c.variables.reason === "Owner asked us to pause the account"), "did not send the suspension");
-    must(text(host).includes("Suspended. Suspension is recorded and shown in Fleet."), "does not say it is suspended");
-    must(text(host).includes("Recorded only: the clinic app does not refuse a suspended organization yet."), "the row does not say suspension is not enforced");
+    must(text(host).includes("Suspended. The clinic app becomes read only: each device sends the changes it queued"), "does not say it is suspended");
+    must(text(host).includes("The clinic app is read only once each device has sent the changes it queued."), "the row does not say what suspension does");
     must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
   }],
   ["organizations: an old sign-in reads sign in again", {reauth: true}, "organizations", async host => {
@@ -623,6 +634,143 @@ const CHANGES = [
     await press(host, "Remove its value");
     must(!api.fixtures.settings[2].overrides.length, "the value was not removed");
   }],
+  ["subscriptions: a Viewer reads every organization's standing and changes nothing", {role: "VIEWER"}, "subscriptions", async host => {
+    must(text(host).includes("Setting up, changing and cancelling a subscription need the Ops or Engineer role."), "no role line");
+    must(text(host).includes("The price itself is not decided, so Fleet fills in none"), "does not say the price is not decided");
+    must(text(host).includes("Trial") && text(host).includes("Restricted"), "the trial and the restriction are not shown");
+    await press(host, "Open");
+    must(text(host).includes("Agreed on a call with the owner in March"), "the subscription's notes are not shown");
+    must(!buttonsNamed(host, "Change…").length && !buttonsNamed(host, "Cancel…").length, "a Viewer is offered a change");
+  }],
+  ["subscriptions: Ops sets up a subscription with a trial, in paise, and cancels it", {role: "OPS"}, "subscriptions", async (host, api) => {
+    api.fixtures.subscriptions.splice(api.fixtures.subscriptions.findIndex(x => x.organizationId === FIXTURE_ORG.id), 1);
+    await press(host, "Refresh");
+    await press(host, "Open");
+    await press(host, "Set up a subscription…");
+    must(text(host).includes("The price per clinic is not decided yet, so Fleet suggests none."), "the form does not say the price is not decided");
+    must(host.querySelector(`#sub-${FIXTURE_ORG.id}-price`).value === "", "a price is filled in for a new subscription");
+    must(buttonsNamed(host, "Save the subscription")[0].disabled, "an empty subscription can be saved");
+    await fill(host, `#sub-${FIXTURE_ORG.id}-price`, "1,600");
+    await fill(host, `#sub-${FIXTURE_ORG.id}-starts`, "2027-01-01");
+    await fill(host, `#sub-${FIXTURE_ORG.id}-trial`, "2026-12-01");
+    must(text(host).includes("The trial cannot end before the subscription starts.") && buttonsNamed(host, "Save the subscription")[0].disabled, "a trial ending before the start is not refused");
+    await fill(host, `#sub-${FIXTURE_ORG.id}-trial`, "2027-01-31");
+    await press(host, "Save the subscription");
+    const sent = mutationsSent(api).find(c => /setSubscription/.test(c.query));
+    must(sent && sent.variables.input.pricePerClinicPaise === 160000 && sent.variables.input.trialEndsOn === "2027-01-31", "did not send the subscription in paise");
+    must(text(host).includes("Saved: ₹1,600.00 per clinic, ₹4,800.00 a month before tax today."), "does not say what was saved");
+    await press(host, "Cancel…");
+    await fill(host, `#sub-${FIXTURE_ORG.id}-cancel-reason`, "The owner moved to another product");
+    await press(host, "Cancel the subscription");
+    must(api.fixtures.subscriptions.find(x => x.organizationId === FIXTURE_ORG.id).status === "CANCELLED", "the subscription was not cancelled");
+    must(text(host).includes("Cancelled. It no longer counts toward the monthly amount."), "does not say it was cancelled");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["billing: a Viewer reads every invoice and what an overdue one does, and changes nothing", {role: "VIEWER"}, "billing", async host => {
+    must(text(host).includes("Recording an invoice, marking it paid, voiding it and moving its due date need the Ops or Engineer role."), "no role line");
+    must(text(host).includes("1 organization is restricted for an unpaid invoice") && text(host).includes("Peepal Tree Pet Clinic, since"), "the restriction is not called out");
+    must(text(host).includes("12 days overdue. Unless it is paid, voided or its due date moves, the organization is restricted from"), "an overdue invoice does not say when it restricts");
+    must(text(host).includes("75 days overdue. Restricted since"), "an invoice past day 30 does not say it restricts");
+    await press(host, "Open");
+    must(text(host).includes("Recorded by ops@fleet.test"), "the invoice's details are not shown");
+    must(!buttonsNamed(host, "Mark paid…").length && !buttonsNamed(host, "Record the invoice").length, "a Viewer is offered a change");
+  }],
+  ["billing: Ops records an invoice once, moves its due date and marks it paid; moving an overdue one lifts the restriction", {role: "OPS"}, "billing", async (host, api) => {
+    must(buttonsNamed(host, "Record the invoice")[0].disabled, "an empty invoice can be recorded");
+    await fill(host, "#inv-new-org", FIXTURE_ORG.id);
+    await fill(host, "#inv-new-number", "UI-TEST-0001");
+    await fill(host, "#inv-new-from", "2026-12-01");
+    await fill(host, "#inv-new-to", "2026-12-31");
+    await fill(host, "#inv-new-clinics", "3");
+    await fill(host, "#inv-new-amount", "4,500");
+    await fill(host, "#inv-new-tax", "810");
+    must(text(host).includes("Total ₹5,310.00."), "the total is not shown");
+    await fill(host, "#inv-new-issued", "2026-12-17");
+    await fill(host, "#inv-new-due", "2026-12-10");
+    must(text(host).includes("The due date cannot be before the invoice was issued.") && buttonsNamed(host, "Record the invoice")[0].disabled, "a due date before the issue date is not refused");
+    await fill(host, "#inv-new-due", "2099-01-15");
+    await press(host, "Record the invoice");
+    const sent = mutationsSent(api).find(c => /recordInvoice/.test(c.query));
+    must(sent && sent.variables.input.amountPaise === 450000 && sent.variables.input.taxPaise === 81000 && sent.variables.input.clinicCount === 3, "did not send the amounts in paise");
+    must(text(host).includes("UI-TEST-0001 recorded for Lakeside Veterinary Group, due 15 Jan 2099."), "does not say it was recorded");
+    await press(host, "Record the invoice");
+    must(alerts(host).some(a => a.includes("An invoice with that number is already recorded.")), "a second invoice with the same number is not refused");
+    await fill(host, "#inv-new-number", "UI-TEST-0002");
+    must(!alerts(host).length, "the refusal stays after the number changed");
+    const id = api.fixtures.invoices[0].id;
+    await press(host, "Open");
+    await press(host, "Move the due date…");
+    await fill(host, `#inv-${id}-due-on`, "2099-02-15");
+    await fill(host, `#inv-${id}-due-reason`, "The owner asked for a month more");
+    await press(host, "Move the due date");
+    must(api.fixtures.invoices[0].dueOn === "2099-02-15" && text(host).includes("UI-TEST-0001 is now due 15 Feb 2099."), "the due date did not move");
+    await press(host, "Mark paid…");
+    await fill(host, `#inv-${id}-paid-ref`, "UTR 5521 0099");
+    await press(host, "Mark paid");
+    must(api.fixtures.invoices[0].status === "PAID" && text(host).includes("UI-TEST-0001 is marked paid on"), "the invoice was not marked paid");
+    must(!buttonsNamed(host, "Mark paid…").length, "a paid invoice can still change");
+    await press(host, "Close");
+    const late = api.fixtures.invoices.find(i => i.number === "VX/26-27/0007");
+    await press(host, "Open", api.fixtures.invoices.indexOf(late));
+    await press(host, "Move the due date…");
+    await fill(host, `#inv-${late.id}-due-on`, "2099-03-01");
+    await fill(host, `#inv-${late.id}-due-reason`, "Payment plan agreed with the owner");
+    await press(host, "Move the due date");
+    must(!text(host).includes("restricted for an unpaid invoice"), "moving the due date did not lift the restriction");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["billing: the filters go to the API", {}, "billing", async (host, api) => {
+    await fill(host, "#inv-f-status", "VOID");
+    must(api.calls.some(c => /invoices\(/.test(c.query) && c.variables.status === "VOID"), "did not ask for void invoices");
+    must(text(host).includes("VX/26-27/0019") && !text(host).includes("VX/26-27/0042"), "shows invoices outside the filter");
+    await fill(host, "#inv-f-org", "7a2e3d4c-5b6a-4f70-9b8c-0d1e2f3a4b5c");
+    must(text(host).includes("No invoice matches these filters."), "does not say nothing matches");
+  }],
+  ["usage: any role reads the counts; one organization is counted again on request, and nothing is limited", {role: "VIEWER"}, "usage", async (host, api) => {
+    must(text(host).includes("Quotas and plan limits are future scope"), "does not say quotas are future scope");
+    must(text(host).includes("Nothing sends SMS or WhatsApp yet"), "does not say why SMS and WhatsApp are zero");
+    must(text(host).includes("412"), "the emails sent are not shown");
+    await fill(host, "#usage-org", "8b3f4e5d-6c7b-4081-ac9d-1e2f3a4b5c6d");
+    must(api.calls.some(c => /usage\(organizationId/.test(c.query) && c.variables.organizationId === "8b3f4e5d-6c7b-4081-ac9d-1e2f3a4b5c6d"), "did not count the chosen organization");
+    const before = api.calls.length;
+    await press(host, "Count again");
+    must(api.calls.length > before, "Count again did not ask the API");
+    must(!mutationsSent(api).length && !alerts(host).length, "usage changed something or shows an error");
+  }],
+  ["organization subscription: a Viewer reads its standing and invoices and changes nothing", {role: "VIEWER"}, "org-peepaltree-subscription", async host => {
+    must(text(host).includes("Changing the subscription and recording or changing an invoice need the Ops or Engineer role."), "no role line");
+    must(text(host).includes("for an unpaid invoice: no new staff invites, no new clinics, no SMS."), "the restriction is not explained");
+    must(text(host).includes("The clinic app is read only once each device has sent the changes it queued."), "suspension is not explained");
+    must(!buttonsNamed(host, "Change…").length && !buttonsNamed(host, "Record the invoice").length, "a Viewer is offered a change");
+  }],
+  ["organization subscription: Ops changes the price and records an invoice for this organization", {role: "OPS"}, `org-${FIXTURE_ORG.slug}-subscription`, async (host, api) => {
+    await press(host, "Change…");
+    must(host.querySelector("#org-sub-price").value === "1500.00", "the change does not start from the price it has");
+    await fill(host, "#org-sub-price", "1750");
+    await press(host, "Save the subscription");
+    must(api.fixtures.subscriptions[0].pricePerClinicPaise === 175000 && text(host).includes("Saved: ₹1,750.00 per clinic, ₹5,250.00 a month before tax today."), "the price did not change");
+    must(!host.querySelector("#org-inv-org"), "the organization can be chosen on its own tab");
+    must(text(host).includes("3 clinics are active today."), "the form does not say how many clinics are active");
+    await fill(host, "#org-inv-number", "UI-TEST-0200");
+    await fill(host, "#org-inv-from", "2026-12-01");
+    await fill(host, "#org-inv-to", "2026-12-31");
+    await fill(host, "#org-inv-clinics", "3");
+    await fill(host, "#org-inv-amount", "5250");
+    await fill(host, "#org-inv-tax", "945");
+    await fill(host, "#org-inv-issued", "2026-12-17");
+    await fill(host, "#org-inv-due", "2099-01-01");
+    await press(host, "Record the invoice");
+    const sent = mutationsSent(api).find(c => /recordInvoice/.test(c.query));
+    must(sent && sent.variables.input.organizationId === FIXTURE_ORG.id, "did not record the invoice for this organization");
+    must(text(host).includes("UI-TEST-0200") && text(host).includes("UI-TEST-0200 recorded for Lakeside Veterinary Group"), "the new invoice is not listed");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["organization usage: counted for this organization, with nothing limited", {}, `org-${FIXTURE_ORG.slug}-usage`, async (host, api) => {
+    must(text(host).includes("412") && text(host).includes("Quotas and plan limits are future scope"), "the counts or the note are missing");
+    const before = api.calls.length;
+    await press(host, "Count again");
+    must(api.calls.length > before && api.calls.at(-1).variables.organizationId === FIXTURE_ORG.id, "did not count again");
+  }],
 ];
 
 async function main() {
@@ -660,6 +808,8 @@ async function main() {
     "audit": "Nobody is on the team yet", "console-settings": "Nobody is on the team yet",
     "flags": "There are no flags yet.", "configuration": "None. Every organization uses the fleet value.",
     "announcements": "Nobody has written an announcement yet.", "data-requests": "Nobody has logged a data request yet.",
+    "subscriptions": "There are no organizations yet.", "billing": "No invoice has been recorded yet.",
+    "usage": "No organization has a built schema yet, so there is nothing to count.",
   };
   for (const name of WIRED) await run("empty " + name, <App initialRoute={name}/>, shows(EMPTY_SHOWS[name], SAMPLE_ONLY[name]));
   await run("empty app-releases versions", <App initialRoute="app-releases"/>, loaded("No device has reported a version yet."));
@@ -688,6 +838,8 @@ async function main() {
     ["announcements", ["organizations"], "Maintenance on Saturday night"], ["data-requests", ["organizations"], "DR-0003"],
     ["audit", ["supportSessions"], "Clinic audit log"], [`org-${FIXTURE_ORG.slug}-audit`, ["supportSessions"], "Audit log"],
     [`org-${FIXTURE_ORG.slug}-flags`, ["featureFlags"], "Lakeside Veterinary Group"], [`org-${FIXTURE_ORG.slug}-config`, ["settings"], "Lakeside Veterinary Group"],
+    [`org-${FIXTURE_ORG.slug}-subscription`, ["invoices"], "Agreed on a call with the owner in March"], [`org-${FIXTURE_ORG.slug}-subscription`, ["billing"], "VX/26-27/0042"],
+    ["billing", ["invoices"], "Open invoices"], ["billing", ["billing"], "VX/26-27/0042"], ["usage", ["usage"], "2.5 GB"],
   ];
   for (const [name, failOnly, kept] of PARTIAL) {
     api.options.failOnly = failOnly;

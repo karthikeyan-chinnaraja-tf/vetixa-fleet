@@ -37,4 +37,4 @@ export const approvalStatus = status => APPROVAL_STATUS[status] || {tone: "idle"
 
 export const DELETE_NOTE = "Deleting keeps the data: the status becomes Deleted, the organization's sign-ins stop working, and its schema is kept until someone purges it by hand. A second Engineer must approve, and approving carries out the deletion at once.";
 export const RESTORE_NOTE = "A restore needs a second Engineer's approval. Approving does not restore anything by itself: it lets the restore tool (npm run org:restore in petcare-backend) run it within 24 hours.";
-export const SUSPEND_NOTE = "Suspension is recorded and shown in Fleet. The clinic app does not refuse a suspended organization yet.";
+export const SUSPEND_NOTE = "The clinic app becomes read only: each device sends the changes it queued, then its changes are refused. Reading and export keep working. Resuming lifts it.";
