@@ -19,7 +19,8 @@ import {createFixtureApi, LOCAL_CONFIG} from "../test/support/fixtureApi.js";
 import {FIXTURE_ORG} from "../test/fixtures/fleetFixtures.js";
 
 const SDL = readFileSync("test/fixtures/fleet.schema.gql", "utf8");
-const WIRED = ["overview", "organizations", "provisioning", "releases", "backups", "approvals", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings"];
+const WIRED = ["overview", "organizations", "provisioning", "releases", "backups", "approvals", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings",
+  "flags"];
 const ORG_ROUTES = orgRouteNames(FIXTURE_ORG.slug);
 // An organization that is still being set up: no clinics, no devices, nothing reported.
 const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync"];
@@ -124,6 +125,7 @@ const SHOWS = {
   "reference-data": "Clinical codes",
   "app-releases": "5.2.1",
   "console-settings": "Local Fleet Engineer",
+  "flags": "Voice to form draft during a visit",
   [ORG_ROUTES[0]]: "org_lakeside",
   "org-northgate": "org_north_gate",
   "org-northgate-sync": "No device in this organization has reported yet.",
@@ -139,6 +141,7 @@ const SAMPLE_ONLY = {
   "sync": ["Server pipeline", "Why pushes were rejected", "Heartbeat contract", "Harborview"],
   "jobs": ["dunning-reminders", "Next up", "What every job must do"],
   "security-events": ["Failed sign-ins by org", "Thresholds", "What Fleet can do to a user", "Lockouts 24h", "Dubai"],
+  "flags": ["a.menon", "offline_first_sync", "Turn on next ring", "Stale"],
 };
 
 // Loads a page, makes one query fail, clicks the first "Load more" whose list that query feeds, and checks that
@@ -374,6 +377,40 @@ const CHANGES = [
     await press(host, "Save ring");
     must(api.fixtures.organizations[0].ring === 0, "the ring did not go back");
   }],
+  ["flags: a Viewer reads every flag and is offered no change", {role: "VIEWER"}, "flags", async host => {
+    must(text(host).includes("Creating, changing, overriding and archiving flags need the Engineer role."), "no role line");
+    must(!buttonsNamed(host, "Create the flag").length, "a Viewer is offered a new flag");
+    await press(host, "Open");
+    must(text(host).includes("Trial agreed with the owner in writing"), "the override and its reason are not shown");
+    must(!buttonsNamed(host, "Add an override…").length && !buttonsNamed(host, "Remove…").length && !buttonsNamed(host, "Archive…").length, "a Viewer is offered a change");
+  }],
+  ["flags: an Engineer creates a flag, overrides it for one organization and archives it", {}, "flags", async (host, api) => {
+    must(buttonsNamed(host, "Create the flag")[0].disabled, "create is on with an empty form");
+    await fill(host, "#nf-key", "uitest_crawl_flow");
+    await fill(host, "#nf-desc", "A flow made by the check");
+    await fill(host, "#nf-ring", "0");
+    await press(host, "Create the flag");
+    const sent = mutationsSent(api).find(c => /createFeatureFlag/.test(c.query));
+    must(sent && sent.variables.input.key === "uitest_crawl_flow" && sent.variables.input.rolloutRing === 0 && sent.variables.input.defaultEnabled === false, "did not send the new flag");
+    must(text(host).includes("uitest_crawl_flow created."), "does not say it was created");
+    // The list is in key order: ai_form_drafts, reminder_sms, then the new flag.
+    await press(host, "Open", 2);
+    await press(host, "Add an override…");
+    must(buttonsNamed(host, "Save the override")[0].disabled, "save is on with no organization and no reason");
+    await fill(host, "#flag-uitest_crawl_flow-add-org", FIXTURE_ORG.id);
+    await fill(host, "#flag-uitest_crawl_flow-add-value", "off");
+    await fill(host, "#flag-uitest_crawl_flow-add-reason", "Held back until the owner agrees");
+    await press(host, "Save the override");
+    must(text(host).includes("Saved. uitest_crawl_flow is now on for 0 of 3 organizations."), "does not say what the override did");
+    must(text(host).includes("Held back until the owner agrees"), "the override is not listed");
+    await press(host, "Archive…");
+    await press(host, "Archive");
+    must(api.fixtures.featureFlags.find(f => f.key === "uitest_crawl_flow").archivedAt, "the flag was not archived");
+    must(!text(host).includes("A flow made by the check"), "an archived flag stays in the list");
+    await press(host, "Show archived");
+    must(text(host).includes("A flow made by the check") && text(host).includes("Archived"), "archived flags are not shown on request");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
 ];
 
 async function main() {
@@ -409,6 +446,7 @@ async function main() {
     "organizations": "There are no organizations yet", "provisioning": "No operation has been queued yet.", "releases": "No organization has a built schema yet.", "backups": "No organization holds data yet.", "approvals": "Nobody has asked for a deletion or a restore yet.", "app-releases": "The release bucket is not readable", "reference-data": "There are no organizations yet",
     "sync": "The local API has no queues to read.", "jobs": "The admin API reports no scheduled jobs.", "security-events": "There are no organizations yet",
     "audit": "Nobody is on the team yet", "console-settings": "Nobody is on the team yet",
+    "flags": "There are no flags yet.",
   };
   for (const name of WIRED) await run("empty " + name, <App initialRoute={name}/>, shows(EMPTY_SHOWS[name], SAMPLE_ONLY[name]));
   await run("empty app-releases versions", <App initialRoute="app-releases"/>, loaded("No device has reported a version yet."));

@@ -27,7 +27,7 @@ export const MODULES = [
     item("appreleases", "App releases", "monitor", "#app-releases", wired),
     item("backups", "Backups & restore", "database", "#backups", wired),
     item("refdata", "Reference data", "layers", "#reference-data", wired),
-    item("flags", "Feature flags", "flag", "#flags"),
+    item("flags", "Feature flags", "flag", "#flags", wired),
   ]},
   {section: "Clinics", about: "What clinics see", short: "Clinics", icon: "chat", items: [
     item("announcements", "Announcements", "bell", "#announcements"),

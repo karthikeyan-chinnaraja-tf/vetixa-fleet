@@ -8,8 +8,11 @@
 //   options.config      what config.json answers; null means there is no config.json
 //   options.role        the signed-in person's Fleet role (ENGINEER by default); mutations refuse a lower role as the API does
 //   options.reauth      the session is older than 15 minutes: fresh-sign-in mutations answer FORBIDDEN, REAUTH_REQUIRED
+// Statuses that depend on the time (announcements, support sessions, overdue requests) are worked out from the clock, as the API does.
 import {parseSchema, execute} from "./miniGraphql.js";
-import {makeFixtures, summaryFor} from "../fixtures/fleetFixtures.js";
+import {makeFixtures, summaryFor, FIXTURE_ORG} from "../fixtures/fleetFixtures.js";
+
+const FIXTURE_ORG_ID = FIXTURE_ORG.id;
 
 export const LOCAL_CONFIG = {
   stage: "dev",
@@ -24,8 +27,20 @@ const refuse = (code, message, details) => { const e = new Error(message); e.cod
 const MUTATION_ROLE = {
   savePreferences: "VIEWER", provisionOrganization: "OPS", retryProvisioning: "OPS", inviteOrganizationOwner: "OPS", markOrganizationLive: "OPS",
   setOrganizationRing: "ENGINEER", suspendOrganization: "OPS", resumeOrganization: "OPS", runMigrations: "ENGINEER", requestApproval: "ENGINEER", decideApproval: "ENGINEER",
+  createFeatureFlag: "ENGINEER", updateFeatureFlag: "ENGINEER", archiveFeatureFlag: "ENGINEER", setFlagOverride: "ENGINEER",
+  setFleetSwitch: "ENGINEER", setSetting: "ENGINEER", setSettingOverride: "ENGINEER",
+  createAnnouncement: "OPS", updateAnnouncement: "OPS", publishAnnouncement: "OPS", withdrawAnnouncement: "OPS",
+  openSupportSession: "OPS", closeSupportSession: "OPS", supportLookup: "OPS", createDataRequest: "OPS", updateDataRequest: "OPS",
 };
-const FRESH = ["suspendOrganization", "resumeOrganization", "runMigrations", "requestApproval", "decideApproval"];
+const FRESH = ["suspendOrganization", "resumeOrganization", "runMigrations", "requestApproval", "decideApproval", "setFleetSwitch", "openSupportSession"];
+const STAFF_ROLES = ["PLATFORM_ADMIN", "CLINIC_ADMIN", "MANAGER", "VET", "TECHNICIAN", "GROOMER", "RECEPTIONIST", "FINANCE", "INVENTORY", "SUPPORT"];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NOW_ISO = () => new Date().toISOString();
+const lengthOf = (text, min, max, message, field) => {
+  const t = String(text == null ? "" : text).trim();
+  if (t.length < min || t.length > max) throw refuse("VALIDATION_FAILED", message, {field});
+  return t;
+};
 const RANK = {VIEWER: 1, OPS: 2, ENGINEER: 3};
 const reasonOf = reason => {
   const r = String(reason || "").trim();
@@ -178,6 +193,194 @@ function resolversFor(fx, options) {
       return approvalView(a);
     },
   };
+  // ---- Phase 4: flags, switches, settings, announcements, support sessions, data requests ----
+  const counted = () => fx.organizations.filter(o => ["PROVISIONING", "LIVE", "SUSPENDED"].includes(o.status));
+  const flagView = f => ({
+    ...f,
+    enabledCount: counted().filter(o => {
+      const own = f.overrides.find(x => x.organizationId === o.id);
+      if (own) return own.enabled;
+      if (f.rolloutRing != null && o.ring <= f.rolloutRing) return true;
+      return f.defaultEnabled;
+    }).length,
+    organizationCount: counted().length,
+  });
+  const flagOf = key => {
+    const f = fx.featureFlags.find(x => x.key === key);
+    if (!f) throw refuse("NOT_FOUND", "That flag was not found.");
+    return f;
+  };
+  const settingOf = key => {
+    const found = fx.settings.find(x => x.key === key);
+    if (!found) throw refuse("NOT_FOUND", "That setting was not found.");
+    return found;
+  };
+  const inLimits = (setting, value) => {
+    if (!Number.isInteger(value) || value < setting.min || value > setting.max) throw refuse("VALIDATION_FAILED", `Choose a value from ${setting.min} to ${setting.max} ${setting.unit}.`, {field: "value"});
+  };
+  const phase = a => (a.stored === "DRAFT" ? "DRAFT" : a.stored === "WITHDRAWN" ? "WITHDRAWN" : Date.parse(a.startsAt) > Date.now() ? "SCHEDULED" : Date.parse(a.endsAt) <= Date.now() ? "ENDED" : "LIVE");
+  const announcementView = a => ({...a, status: phase(a)});
+  const announcementOf = id => {
+    const a = fx.announcements.find(x => x.id === id);
+    if (!a) throw refuse("NOT_FOUND", "That announcement was not found.");
+    return a;
+  };
+  const announcementValues = input => {
+    const ids = input.organizationIds || [];
+    if (ids.some(id => !fx.organizations.some(o => o.id === id))) throw refuse("VALIDATION_FAILED", "An organization in the audience was not found.", {field: "input.organizationIds"});
+    if ((input.roles || []).some(r => !STAFF_ROLES.includes(r))) throw refuse("VALIDATION_FAILED", "A role in the audience is not a staff role.", {field: "input.roles"});
+    if (input.ring != null && (input.ring < 0 || input.ring > 2)) throw refuse("VALIDATION_FAILED", "ring must be 0, 1 or 2", {field: "input.ring"});
+    if (input.startsAt && input.endsAt && !(Date.parse(input.endsAt) > Date.parse(input.startsAt))) throw refuse("VALIDATION_FAILED", "The end must be after the start.", {field: "input.endsAt"});
+    return {
+      kind: input.kind, title: lengthOf(input.title, 3, 150, "Give a title of 3 to 150 characters.", "input.title"), body: lengthOf(input.body, 3, 2000, "Write a message of 3 to 2000 characters.", "input.body"),
+      organizationIds: [...ids], ring: input.ring == null ? null : input.ring, roles: [...(input.roles || [])], startsAt: input.startsAt || null, endsAt: input.endsAt || null,
+    };
+  };
+  const sessionView = x => ({...x, active: !x.closedAt && Date.parse(x.expiresAt) > Date.now()});
+  const ownSession = id => {
+    const x = fx.supportSessions.find(y => y.id === id);
+    if (!x) throw refuse("NOT_FOUND", "That support session was not found.");
+    if (x.staffEmail !== fx.me.email) throw refuse("FORBIDDEN", "Only the person who opened a support session can use it.", {reason: "NOT_YOUR_SESSION"});
+    return x;
+  };
+  const requestView = r => ({...r, overdue: !r.closedAt && Date.parse(r.dueAt) < Date.now()});
+  const byNewest = key => (a, b) => (a[key] < b[key] ? 1 : a[key] > b[key] ? -1 : 0);
+  const controls = {
+    createFeatureFlag: ({input}) => {
+      if (!/^[a-z][a-z0-9_]{2,79}$/.test(input.key)) throw refuse("VALIDATION_FAILED", "Use 3 to 80 lower-case letters, digits and underscores.", {field: "input.key"});
+      const description = lengthOf(input.description, 5, 300, "Describe it in 5 to 300 characters.", "input.description");
+      if (input.rolloutRing != null && (input.rolloutRing < 0 || input.rolloutRing > 2)) throw refuse("VALIDATION_FAILED", "ring must be 0, 1 or 2", {field: "input.rolloutRing"});
+      if (fx.featureFlags.some(f => f.key === input.key)) throw refuse("CONFLICT", "A flag already uses that key.", {field: "input.key"});
+      const created = {key: input.key, description, kind: input.kind, defaultEnabled: input.defaultEnabled, rolloutRing: input.rolloutRing == null ? null : input.rolloutRing, overrides: [],
+        createdByEmail: fx.me.email, createdAt: NOW_ISO(), updatedAt: NOW_ISO(), archivedAt: null};
+      fx.featureFlags.push(created);
+      fx.featureFlags.sort((a, b) => (!!a.archivedAt - !!b.archivedAt) || a.key.localeCompare(b.key));
+      return flagView(created);
+    },
+    updateFeatureFlag: ({key, change}) => {
+      const f = flagOf(key);
+      if (change.description == null && change.defaultEnabled == null && change.rolloutRing == null) throw refuse("VALIDATION_FAILED", "Change at least one thing.", {field: "change"});
+      if (change.rolloutRing != null && (change.rolloutRing < -1 || change.rolloutRing > 2)) throw refuse("VALIDATION_FAILED", "rolloutRing must be -1, 0, 1 or 2", {field: "change.rolloutRing"});
+      const description = change.description != null ? lengthOf(change.description, 5, 300, "Describe it in 5 to 300 characters.", "change.description") : null;
+      if (f.archivedAt) throw refuse("CONFLICT", "An archived flag cannot be changed.");
+      if (description != null) f.description = description;
+      if (change.defaultEnabled != null) f.defaultEnabled = change.defaultEnabled;
+      if (change.rolloutRing != null) f.rolloutRing = change.rolloutRing === -1 ? null : change.rolloutRing;
+      f.updatedAt = NOW_ISO();
+      return flagView(f);
+    },
+    archiveFeatureFlag: ({key}) => {
+      const f = flagOf(key);
+      if (f.archivedAt) throw refuse("CONFLICT", "That flag is already archived.");
+      Object.assign(f, {archivedAt: NOW_ISO(), overrides: []});
+      return flagView(f);
+    },
+    setFlagOverride: ({key, organizationId, enabled, reason}) => {
+      const r = reasonOf(reason);
+      const f = flagOf(key);
+      const o = org(organizationId);
+      f.overrides = f.overrides.filter(x => x.organizationId !== o.id);
+      if (enabled != null) f.overrides.push({organizationId: o.id, organizationName: o.name, enabled, reason: r, setByEmail: fx.me.email, setAt: NOW_ISO()});
+      f.overrides.sort((a, b) => a.organizationName.localeCompare(b.organizationName));
+      return flagView(f);
+    },
+    setFleetSwitch: ({key, enabled, reason, message}) => {
+      const r = reasonOf(reason);
+      const text = message == null ? null : lengthOf(message, 5, 300, "Write a message of 5 to 300 characters.", "message");
+      if (key === "MAINTENANCE_BANNER" && enabled && !text) throw refuse("VALIDATION_FAILED", "Write the message the clinic app will show.", {field: "message"});
+      const w = fx.fleetSwitches.find(x => x.key === key);
+      Object.assign(w, {enabled, reason: r, message: key === "MAINTENANCE_BANNER" ? text : null, changedByEmail: fx.me.email, changedAt: NOW_ISO()});
+      return w;
+    },
+    setSetting: ({key, value, reason}) => {
+      const r = reasonOf(reason);
+      const x = settingOf(key);
+      inLimits(x, value);
+      Object.assign(x, {value, reason: r, changedByEmail: fx.me.email, changedAt: NOW_ISO()});
+      return x;
+    },
+    setSettingOverride: ({key, organizationId, value, reason}) => {
+      const r = reasonOf(reason);
+      const x = settingOf(key);
+      if (value != null) inLimits(x, value);
+      if (!x.overridable) throw refuse("CONFLICT", "That setting is the same for every organization.");
+      const o = org(organizationId);
+      x.overrides = x.overrides.filter(y => y.organizationId !== o.id);
+      if (value != null) x.overrides.push({organizationId: o.id, organizationName: o.name, value, reason: r, changedByEmail: fx.me.email, changedAt: NOW_ISO()});
+      x.overrides.sort((a, b) => a.organizationName.localeCompare(b.organizationName));
+      return x;
+    },
+    createAnnouncement: ({input}) => {
+      const created = {id: `an-new-${++serial}`, ...announcementValues(input), stored: "DRAFT", createdByEmail: fx.me.email, publishedByEmail: null, publishedAt: null, createdAt: NOW_ISO()};
+      fx.announcements.unshift(created);
+      return announcementView(created);
+    },
+    updateAnnouncement: ({id, input}) => {
+      const a = announcementOf(id);
+      const values = announcementValues(input);
+      if (a.stored !== "DRAFT") throw refuse("CONFLICT", "Only a draft can be changed. Withdraw it and write a new one.");
+      Object.assign(a, values);
+      return announcementView(a);
+    },
+    publishAnnouncement: ({id}) => {
+      const a = announcementOf(id);
+      if (a.stored !== "DRAFT" || !a.startsAt || !a.endsAt || Date.parse(a.endsAt) <= Date.now()) throw refuse("CONFLICT", "Only a draft with a start and an end still ahead can be published.");
+      Object.assign(a, {stored: "PUBLISHED", publishedByEmail: fx.me.email, publishedAt: NOW_ISO()});
+      return announcementView(a);
+    },
+    withdrawAnnouncement: ({id}) => {
+      const a = announcementOf(id);
+      if (a.stored === "WITHDRAWN") throw refuse("CONFLICT", "That announcement is already withdrawn.");
+      a.stored = "WITHDRAWN";
+      return announcementView(a);
+    },
+    openSupportSession: ({organizationId, reason, minutes}) => {
+      const r = reasonOf(reason);
+      if (!Number.isInteger(minutes) || minutes < 1) throw refuse("VALIDATION_FAILED", "minutes must be a whole number of at least 1", {field: "minutes"});
+      const o = org(organizationId);
+      if (!o.schemaReady || o.status === "DELETED") throw refuse("CONFLICT", "That organization has no data to look at.");
+      const longest = settingOf("support.maxSessionMinutes").value;
+      if (minutes > longest) throw refuse("VALIDATION_FAILED", `A support session lasts at most ${longest} minutes.`, {field: "minutes"});
+      const opened = {id: `ss-new-${++serial}`, organizationId: o.id, organizationName: o.name, staffEmail: fx.me.email, reason: r,
+        openedAt: NOW_ISO(), expiresAt: new Date(Date.now() + minutes * 60000).toISOString(), closedAt: null, lookupCount: 0};
+      fx.supportSessions.unshift(opened);
+      return sessionView(opened);
+    },
+    closeSupportSession: ({id}) => {
+      const x = ownSession(id);
+      if (x.closedAt) throw refuse("CONFLICT", "That session is already closed.");
+      x.closedAt = NOW_ISO();
+      return sessionView(x);
+    },
+    supportLookup: ({sessionId, entity, id}) => {
+      if (!UUID.test(id)) throw refuse("VALIDATION_FAILED", "id is not an id", {field: "id"});
+      const x = ownSession(sessionId);
+      if (!sessionView(x).active) throw refuse("FORBIDDEN", "That support session has ended. Open a new one.", {reason: "SESSION_ENDED"});
+      const found = fx.supportRecords[id] && fx.supportRecords[id].entity === entity && x.organizationId === FIXTURE_ORG_ID ? fx.supportRecords[id] : null;
+      x.lookupCount += 1;
+      return {entity, id, found: !!found, fields: found ? found.fields : [], changes: found ? found.changes : []};
+    },
+    createDataRequest: ({input}) => {
+      const o = org(input.organizationId);
+      const subject = lengthOf(input.subject, 3, 200, "Say what it is about in 3 to 200 characters.", "input.subject");
+      const requestedBy = lengthOf(input.requestedBy, 3, 200, "Say who asked in 3 to 200 characters.", "input.requestedBy");
+      if (Date.parse(input.dueAt) < Date.parse(input.receivedAt)) throw refuse("VALIDATION_FAILED", "The due date cannot be before the date it was received.", {field: "input.dueAt"});
+      const n = fx.dataRequests.length + 1;
+      const created = {id: `dr-new-${++serial}`, reference: `DR-${String(n).padStart(4, "0")}`, organizationId: o.id, organizationName: o.name, kind: input.kind, subject, requestedBy,
+        receivedAt: input.receivedAt, dueAt: input.dueAt, status: "RECEIVED", closedAt: null,
+        events: [{status: "RECEIVED", note: input.note ? String(input.note).trim() || null : null, staffEmail: fx.me.email, createdAt: NOW_ISO()}]};
+      fx.dataRequests.unshift(created);
+      return requestView(created);
+    },
+    updateDataRequest: ({id, status, note}) => {
+      const r = fx.dataRequests.find(x => x.id === id);
+      if (!r) throw refuse("NOT_FOUND", "That data request was not found.");
+      if (r.closedAt) throw refuse("CONFLICT", "That request is closed.");
+      Object.assign(r, {status, closedAt: ["DONE", "REFUSED"].includes(status) ? NOW_ISO() : null});
+      r.events.push({status, note: note ? String(note).trim() || null : null, staffEmail: fx.me.email, createdAt: NOW_ISO()});
+      return requestView(r);
+    },
+  };
   return {
     Query: each({
       me,
@@ -235,10 +438,17 @@ function resolversFor(fx, options) {
       })),
       backups: guard(({organizationId}) => { org(organizationId); return fx.backups[organizationId] || []; }),
       approvals: guard(({status}) => fx.approvals.filter(a => !status || a.status === status).map(approvalView)),
+      featureFlags: guard(({includeArchived}) => fx.featureFlags.filter(f => includeArchived === true || !f.archivedAt).map(flagView)),
+      fleetSwitches: guard(() => [...fx.fleetSwitches].sort((a, b) => a.key.localeCompare(b.key))),
+      settings: guard(() => fx.settings),
+      announcements: guard(() => [...fx.announcements].sort(byNewest("createdAt")).map(announcementView)),
+      supportSessions: guard(({organizationId}) => fx.supportSessions.filter(x => !organizationId || x.organizationId === organizationId).sort(byNewest("openedAt")).map(sessionView)),
+      dataRequests: guard(({status}) => fx.dataRequests.filter(r => !status || r.status === status).sort(byNewest("receivedAt")).map(requestView)),
     }),
     Mutation: each(Object.fromEntries(Object.entries({
       savePreferences: ({preferences}) => { fx.me = {...fx.me, preferences}; return fx.me; },
       ...mutations,
+      ...controls,
     }).map(([name, fn]) => [name, guard(allowed(name, fn))]))),
   };
 }

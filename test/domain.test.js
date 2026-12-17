@@ -14,10 +14,12 @@ import {restoreTestState, bytesLabel, overviewRowTone as backupRowTone, backupKp
 import {approvalChips, filterApprovals, timeLeft, nextStep, approveLabel, replaceApproval, deletableOrganizations} from "../src/features/approvals/domain/approvals.rules.js";
 import {roleAtLeast, canDo, ACTION_ROLE, NEEDS_FRESH_SIGN_IN} from "../src/shared/domain/fleetRoles.js";
 import {reasonProblem, actionProblem, needsFreshSignIn, MIN_REASON} from "../src/shared/domain/actions.js";
+import {resolveFlag, rolloutWords, flagKind, flagKeyProblem, descriptionProblem, settingFor, settingValueProblem, withUnit} from "../src/shared/domain/controls.js";
+import {liveFlagState, liveFlagChips, filterFlags, liveFlagKpis, flagChange, toFlagInput, overrideChoices} from "../src/features/flags/domain/flags.rules.js";
 import {orgStatus, operationStatus, approvalStatus, approvalAction, ringLabel} from "../src/shared/domain/tenancy.js";
 import {rolloutLabel, sizeLabel, shortHash, channelLabel, versionTag} from "../src/features/app-releases/domain/app-releases.rules.js";
 import {num, plural} from "../src/shared/domain/numbers.js";
-import {DEVICE_STATES, deviceState, deviceRowTone, syncKpis, deviceStateChips, versionChoices, versionShares, EMPTY_DEVICE_FILTER, THRESHOLDS_NOTE} from "../src/shared/domain/deviceState.js";
+import {DEVICE_STATES, deviceState, deviceRowTone, syncKpis, deviceStateChips, versionChoices, versionShares, EMPTY_DEVICE_FILTER, THRESHOLDS_NOTE, deviceThresholds, hoursWords, minutesWords} from "../src/shared/domain/deviceState.js";
 import {describeSchedule, formatDuration, jobState, runStatus, isUnhealthy, jobRowTone, filterJobs, jobChips, jobKpis} from "../src/features/jobs/domain/jobs.rules.js";
 import {queueRowTone, queuesCaption} from "../src/features/sync/domain/sync.rules.js";
 import {severityOf, eventRowTone, EMPTY_EVENT_FILTER, hasEventFilter, toEventFilter, securityKpis, typeShares} from "../src/features/security-events/domain/security-events.rules.js";
@@ -114,7 +116,7 @@ test("non-payment: day 30 restricts, nothing is ever read-only, and lateness alo
 });
 
 const DEFERRED = ["dataimport", "health", "incidents", "messages", "support", "adoption", "cost"];
-const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "releases", "backups", "audit", "approvals", "refdata", "appreleases", "settings"];
+const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "releases", "backups", "audit", "approvals", "refdata", "appreleases", "settings", "flags"];
 const menuIds = (mode, active) => menuFor(mode, active).flatMap(g => g.items.map(it => it.id));
 
 test("the seven deferred screens are not in the menu in either mode, and are still known pages", () => {
@@ -266,19 +268,40 @@ test("a job's state is shown as the API gave it; the four unhealthy states are t
   assert.ok(jobKpis([]).every(k => k.tone === "idle"));
 });
 
-test("a device's state is the API's; Fleet only names it and gives the contract's meaning", () => {
+test("a device's state is the API's; silent and behind are worded from the two settings, never a fixed time", () => {
   assert.deepEqual(DEVICE_STATES.map(s => deviceState(s).label), ["Healthy", "Behind", "Failing", "Silent"]);
   assert.equal(deviceState("FAILING").meaning, "It holds changes it has stopped retrying.");
-  assert.equal(deviceState("SILENT").meaning, "No report for three days.");
-  assert.equal(deviceState("BEHIND").meaning, "Unsent changes and no successful push for an hour.");
+  assert.equal(deviceState("SILENT").meaning, "No report for longer than the silent setting.");
+  assert.equal(deviceState("BEHIND").meaning, "Unsent changes and no successful push for longer than the behind setting.");
+  const t = {silentAfterHours: 72, behindAfterMinutes: 60};
+  assert.equal(deviceState("SILENT", t).meaning, "No report for 3 days.");
+  assert.equal(deviceState("BEHIND", t).meaning, "Unsent changes and no successful push for 1 hour.");
+  assert.equal(deviceState("SILENT", {silentAfterHours: 30, behindAfterMinutes: 45}).meaning, "No report for 30 hours.");
+  assert.equal(deviceState("BEHIND", {silentAfterHours: 30, behindAfterMinutes: 45}).meaning, "Unsent changes and no successful push for 45 minutes.");
+  assert.equal(deviceState("FAILING", t).meaning, "It holds changes it has stopped retrying.");
   assert.deepEqual(deviceState("REVOKED_BY_OWNER"), {label: "Revoked by owner", tone: "idle", meaning: ""});
   assert.deepEqual(["HEALTHY", "BEHIND", "FAILING", "SILENT", "NEW"].map(deviceRowTone), [null, "warn", "crit", "warn", null]);
-  assert.match(THRESHOLDS_NOTE, /working values, not agreed policy/);
+  assert.match(THRESHOLDS_NOTE, /sync.silentAfterHours and sync.behindAfterMinutes settings/);
+  assert.doesNotMatch(THRESHOLDS_NOTE, /three days|an hour/);
+});
+
+test("device thresholds: an organization's own value wins over the fleet value, per setting", () => {
+  const setting = (key, value, overrides = []) => ({key, value, defaultValue: value, overrides});
+  const settings = [setting("support.maxSessionMinutes", 60), setting("sync.silentAfterHours", 48, [{organizationId: "o-1", value: 24}]), setting("sync.behindAfterMinutes", 60)];
+  assert.deepEqual(deviceThresholds(settings, "o-1"), {silentAfterHours: 24, behindAfterMinutes: 60, silentOwn: true, behindOwn: false, overrides: 1});
+  assert.deepEqual(deviceThresholds(settings, "o-2"), {silentAfterHours: 48, behindAfterMinutes: 60, silentOwn: false, behindOwn: false, overrides: 1});
+  assert.deepEqual(deviceThresholds(settings, null), {silentAfterHours: 48, behindAfterMinutes: 60, silentOwn: false, behindOwn: false, overrides: 1});
+  assert.equal(deviceThresholds([settings[0]], "o-1"), null, "a missing setting gives no thresholds, never a guess");
+  assert.equal(deviceThresholds(null), null);
+  assert.deepEqual([hoursWords(1), hoursWords(23), hoursWords(48), hoursWords(50), hoursWords(720)], ["1 hour", "23 hours", "2 days", "50 hours", "30 days"]);
+  assert.deepEqual([minutesWords(1), minutesWords(5), minutesWords(60), minutesWords(90), minutesWords(120)], ["1 minute", "5 minutes", "1 hour", "90 minutes", "2 hours"]);
 });
 
 test("sync numbers and chips come from the summary; chip counts go when another filter narrows the list", () => {
   const summary = {devices: 32, healthy: 18, behind: 4, failing: 5, silent: 5, pending: 293, failed: 11, versions: []};
   assert.deepEqual(syncKpis(summary).map(k => [k.label, k.value]), [["Devices", "32"], ["Failing", "5"], ["Silent", "5"], ["Behind", "4"], ["Unsent changes", "293"], ["Changes given up", "11"]]);
+  assert.deepEqual(syncKpis(summary).slice(2, 4).map(k => k.sub), ["no report for longer than the silent setting", "unsent changes, no push for longer than the behind setting"]);
+  assert.deepEqual(syncKpis(summary, {silentAfterHours: 24, behindAfterMinutes: 30}).slice(2, 4).map(k => k.sub), ["no report for 24 hours", "unsent changes, no push for 30 minutes"]);
   const none = syncKpis({devices: 0, healthy: 0, behind: 0, failing: 0, silent: 0, pending: 0, failed: 0, versions: []});
   assert.equal(none[0].sub, "none has reported yet");
   assert.ok(none.every(k => k.tone === "idle"));
@@ -365,11 +388,12 @@ test("roles: Viewer < Ops < Engineer, and an unknown role can do nothing", () =>
 });
 
 test("roles: each change has the role the admin API's handler map gives it", () => {
-  assert.deepEqual(Object.entries(ACTION_ROLE).filter(([, r]) => r === "OPS").map(([a]) => a).sort(), ["inviteOwner", "markLive", "provision", "resume", "retryProvisioning", "suspend"]);
-  assert.deepEqual(Object.entries(ACTION_ROLE).filter(([, r]) => r === "ENGINEER").map(([a]) => a).sort(), ["decideApproval", "requestApproval", "runMigrations", "setRing"]);
+  assert.deepEqual(Object.entries(ACTION_ROLE).filter(([, r]) => r === "OPS").map(([a]) => a).sort(), ["announce", "dataRequest", "inviteOwner", "markLive", "openSupport", "provision", "resume", "retryProvisioning", "suspend"]);
+  assert.deepEqual(Object.entries(ACTION_ROLE).filter(([, r]) => r === "ENGINEER").map(([a]) => a).sort(), ["archiveFlag", "changeFlag", "createFlag", "decideApproval", "overrideFlag", "overrideSetting", "requestApproval", "runMigrations", "setRing", "setSetting", "setSwitch"]);
   assert.ok(canDo("OPS", "suspend") && !canDo("OPS", "setRing") && !canDo("VIEWER", "provision") && canDo("ENGINEER", "decideApproval"));
   assert.equal(canDo("ENGINEER", "dropEverything"), false);
-  assert.deepEqual(NEEDS_FRESH_SIGN_IN, ["suspend", "resume", "runMigrations", "requestApproval", "decideApproval"]);
+  assert.ok(canDo("OPS", "announce") && canDo("OPS", "openSupport") && !canDo("OPS", "setSwitch") && !canDo("VIEWER", "dataRequest") && canDo("ENGINEER", "overrideFlag"));
+  assert.deepEqual(NEEDS_FRESH_SIGN_IN, ["suspend", "resume", "runMigrations", "requestApproval", "decideApproval", "setSwitch", "openSupport"]);
 });
 
 test("a reason is at least 10 characters once trimmed", () => {
@@ -386,6 +410,8 @@ test("a refused change: an old sign-in, a second person, a role, a conflict", ()
   assert.ok(!needsFreshSignIn(err("FORBIDDEN", {requiredRole: "OPS"})));
   assert.equal(actionProblem(err("FORBIDDEN", {reason: "REAUTH_REQUIRED"})).title, "Sign in again to do this");
   assert.equal(actionProblem(err("FORBIDDEN", {reason: "SECOND_PERSON_REQUIRED"})).title, "A second Engineer must decide this");
+  assert.equal(actionProblem(err("FORBIDDEN", {reason: "NOT_YOUR_SESSION"})).title, "Only the person who opened this session can use it");
+  assert.equal(actionProblem(err("FORBIDDEN", {reason: "SESSION_ENDED"})).title, "This support session has ended");
   assert.equal(actionProblem(err("FORBIDDEN", null)).title, "Your role does not allow this");
   assert.deepEqual(actionProblem(err("CONFLICT", null, "Only a live organization can be suspended.")), {title: "Not done", text: "Only a live organization can be suspended.", code: "CONFLICT"});
   assert.equal(actionProblem(null).code, "INTERNAL");
@@ -506,4 +532,62 @@ test("approvals: what happens next is said from the action and the status", () =
   assert.deepEqual(replaceApproval([{id: 1, s: "a"}], {id: 2, s: "b"}).map(a => a.id), [2, 1]);
   assert.deepEqual(replaceApproval([{id: 1, s: "a"}], {id: 1, s: "b"}), [{id: 1, s: "b"}]);
   assert.deepEqual(deletableOrganizations([{status: "LIVE"}, {status: "DELETED"}]), [{status: "LIVE"}]);
+});
+
+// ---- Phase 4 ----
+test("a flag for one organization: an override wins, then the rollout ring, then the default", () => {
+  const flag = {defaultEnabled: false, rolloutRing: 1, overrides: [{organizationId: "o-c", enabled: false}]};
+  assert.deepEqual(resolveFlag(flag, {id: "o-a", ring: 0}), {on: true, source: "ring", override: null});
+  assert.deepEqual(resolveFlag(flag, {id: "o-b", ring: 1}).source, "ring");
+  assert.deepEqual(resolveFlag(flag, {id: "o-d", ring: 2}), {on: false, source: "default", override: null});
+  assert.deepEqual(resolveFlag(flag, {id: "o-c", ring: 0}), {on: false, source: "override", override: flag.overrides[0]}, "an override beats the ring");
+  assert.equal(resolveFlag({...flag, rolloutRing: null, defaultEnabled: true}, {id: "o-a", ring: 0}).source, "default", "rings do not decide a flag without a rollout ring");
+  assert.equal(resolveFlag({...flag, defaultEnabled: true}, {id: "o-d", ring: 2}).on, true, "outside the rollout the default still applies");
+  assert.equal(resolveFlag(flag, {id: "o-x", ring: null}).source, "default", "an organization with no ring follows the default");
+  assert.deepEqual([null, 0, 1, 2].map(rolloutWords), ["Rings do not decide", "Ring 0", "Rings 0 and 1", "Rings 0 to 2"]);
+  assert.deepEqual(flagKind("KILL_SWITCH"), {label: "Kill switch", tone: "warn"});
+  assert.equal(flagKind("NEW_KIND").label, "NEW_KIND");
+});
+
+test("a flag key and description are checked as the admin API checks them", () => {
+  assert.equal(flagKeyProblem("visit_v2_flow"), null);
+  for (const bad of ["", "ab", "Visit", "2fast", "has-dash", "x".repeat(81)]) assert.ok(flagKeyProblem(bad), bad);
+  assert.equal(descriptionProblem("Six-stage visit flow"), null);
+  assert.ok(descriptionProblem("   abc  ") && descriptionProblem("x".repeat(301)));
+});
+
+test("a setting for one organization: its own value, else the fleet value; values stay inside the limits", () => {
+  const s = {key: "sync.silentAfterHours", value: 48, defaultValue: 72, min: 1, max: 720, unit: "hours", overrides: [{organizationId: "o-a", value: 24}]};
+  assert.deepEqual(settingFor(s, "o-a"), {value: 24, source: "own", override: s.overrides[0]});
+  assert.deepEqual(settingFor(s, "o-b"), {value: 48, source: "fleet", override: null});
+  assert.equal(settingFor({...s, value: 72}, "o-b").source, "default");
+  assert.equal(settingValueProblem(s, "24"), null);
+  assert.equal(settingValueProblem(s, " 720 "), null);
+  assert.equal(settingValueProblem(s, "0"), "Choose a value from 1 to 720 hours.");
+  assert.equal(settingValueProblem(s, "721"), "Choose a value from 1 to 720 hours.");
+  assert.equal(settingValueProblem(s, "1.5"), "Enter a whole number.");
+  assert.equal(settingValueProblem(s, ""), "Enter a whole number.");
+  assert.equal(withUnit(1440, "minutes"), "1,440 minutes");
+});
+
+test("flags page: states, chips and headline numbers from the API's counts; an edit sends only what changed", () => {
+  const f = (key, enabledCount, more = {}) => ({key, kind: "RELEASE", enabledCount, organizationCount: 3, rolloutRing: null, defaultEnabled: false, overrides: [], archived: false, description: "Something", ...more});
+  const flags = [f("a", 0), f("b", 3), f("c", 1, {overrides: [{organizationId: "o"}]}), f("d", 2, {rolloutRing: 0, kind: "KILL_SWITCH"}), f("e", 3, {archived: true})];
+  assert.deepEqual(flags.map(x => liveFlagState(x).id), ["off", "on", "some", "some", "archived"]);
+  assert.equal(liveFlagState(f("z", 0, {organizationCount: 0})).id, "none");
+  assert.deepEqual(liveFlagChips(flags).map(c => [c.id, c.n]), [["all", 5], ["some", 2], ["overrides", 1], ["archived", 1]]);
+  assert.deepEqual(liveFlagChips(flags.slice(0, 4)).map(c => c.id), ["all", "some", "overrides"], "no archived chip when none are shown");
+  assert.deepEqual(filterFlags(flags, "some").map(x => x.key), ["c", "d"]);
+  assert.deepEqual(filterFlags(flags, "archived").map(x => x.key), ["e"]);
+  assert.equal(filterFlags(flags, "all").length, 5);
+  assert.deepEqual(liveFlagKpis(flags).map(k => [k.label, k.value, k.sub]), [
+    ["Flags", "4", "1 kill switches"], ["On for some", "2", "by ring or override"], ["Rolled out by ring", "1", "rings decide them"], ["Overrides", "1", "on 1 flags"],
+  ]);
+  const flag = {description: "Old words", defaultEnabled: false, rolloutRing: 1};
+  assert.equal(flagChange(flag, {description: "Old words", defaultEnabled: "off", rolloutRing: "1"}), null);
+  assert.deepEqual(flagChange(flag, {description: " New words ", defaultEnabled: "on", rolloutRing: ""}), {description: "New words", defaultEnabled: true, rolloutRing: -1});
+  assert.deepEqual(flagChange({...flag, rolloutRing: null}, {description: "Old words", defaultEnabled: "off", rolloutRing: "2"}), {rolloutRing: 2});
+  assert.deepEqual(toFlagInput({key: " k_one ", description: " d ", kind: "OPS", defaultEnabled: "on", rolloutRing: ""}), {key: "k_one", description: "d", kind: "OPS", defaultEnabled: true, rolloutRing: null});
+  const orgs = [{id: "o", status: "LIVE"}, {id: "p", status: "DELETED"}, {id: "q", status: "PROVISIONING"}];
+  assert.deepEqual(overrideChoices(orgs, flags[2]).map(o => o.id), ["q"], "not deleted, and not one that already has an override");
 });

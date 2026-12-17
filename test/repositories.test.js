@@ -22,6 +22,7 @@ import {securityEventsRepository} from "../src/features/security-events/infrastr
 import {toEventFilter, EMPTY_EVENT_FILTER} from "../src/features/security-events/domain/security-events.rules.js";
 import {EMPTY_DEVICE_FILTER} from "../src/shared/domain/deviceState.js";
 import {toApiFilter, EMPTY_FILTER} from "../src/features/audit/domain/audit.rules.js";
+import {flagsRepository} from "../src/features/flags/infrastructure/flags.repository.js";
 
 test("organizations: one row per organization, with only what the API returns", async () => {
   useFixtureApi();
@@ -758,4 +759,52 @@ test("approvals: asking to delete from the page, and the organizations to choose
   assert.deepEqual([asked.action, asked.status, asked.organization], ["DELETE_ORGANIZATION", "PENDING", "North Gate Animal Hospital"]);
   useSampleMode();
   assert.equal((await approvalsRepository.load()).source, "sample");
+});
+
+// ---- Phase 4 ----
+const ORG_A = FIXTURE_ORG.id;
+
+test("flags: each flag with its kind, default, rollout ring, counts and overrides; archived ones only on request, marked", async () => {
+  const api = useFixtureApi();
+  const page = await flagsRepository.load();
+  assert.equal(page.source, "api");
+  assert.deepEqual(page.flags.map(f => f.key), ["ai_form_drafts", "reminder_sms", "visit_v2_flow"]);
+  assert.deepEqual(page.flags[0], {
+    key: "ai_form_drafts", description: "Voice to form draft during a visit", kind: "RELEASE", defaultEnabled: false, rolloutRing: null,
+    enabledCount: 1, organizationCount: 3, archived: false,
+    overrides: [{organizationId: ORG_A, organization: "Lakeside Veterinary Group", enabled: true, reason: "Trial agreed with the owner in writing", setBy: "engineer@fleet.test", setAt: "2026-12-07T06:00:00.000Z"}],
+    createdBy: "engineer@fleet.test", createdAt: "2026-11-02T05:00:00.000Z", updatedAt: "2026-12-08T05:00:00.000Z",
+  });
+  assert.deepEqual([page.flags[2].rolloutRing, page.flags[2].enabledCount], [0, 1], "ring 0 turns it on for the one organization in ring 0");
+  assert.deepEqual(api.calls.at(-1).variables, {includeArchived: false});
+  const all = await flagsRepository.load(true);
+  assert.deepEqual(all.flags.map(f => [f.key, f.archived]), [["ai_form_drafts", false], ["reminder_sms", false], ["visit_v2_flow", false], ["legacy_rx_sheet", true]]);
+  useFixtureApi({empty: true});
+  assert.deepEqual((await flagsRepository.load()).flags, []);
+  useSampleMode();
+  assert.equal((await flagsRepository.load()).source, "sample");
+});
+
+test("flags: an Engineer creates, changes, overrides and archives; the answer is the flag as it now stands", async () => {
+  const api = useFixtureApi();
+  const created = await flagsRepository.create({key: "uitest_new_flow", description: "A flow for the test", kind: "OPS", defaultEnabled: false, rolloutRing: 1});
+  assert.deepEqual([created.key, created.rolloutRing, created.enabledCount, created.organizationCount], ["uitest_new_flow", 1, 2, 3]);
+  const taken = await flagsRepository.create({key: "uitest_new_flow", description: "Again", kind: "OPS", defaultEnabled: false, rolloutRing: null}).then(() => null, e => e);
+  assert.equal(taken.code, "CONFLICT");
+  const changed = await flagsRepository.update("uitest_new_flow", {defaultEnabled: true, rolloutRing: -1});
+  assert.deepEqual([changed.defaultEnabled, changed.rolloutRing, changed.enabledCount], [true, null, 3]);
+  assert.deepEqual(api.calls.at(-1).variables, {key: "uitest_new_flow", change: {defaultEnabled: true, rolloutRing: -1}});
+  const overridden = await flagsRepository.override("uitest_new_flow", ORG_A, false, "  The owner asked to wait a month  ");
+  assert.deepEqual(overridden.overrides.map(o => [o.organization, o.enabled, o.reason]), [["Lakeside Veterinary Group", false, "The owner asked to wait a month"]]);
+  assert.equal(overridden.enabledCount, 2);
+  const removed = await flagsRepository.override("uitest_new_flow", ORG_A, null, "Back to the default now");
+  assert.equal(removed.overrides.length, 0);
+  assert.equal(api.calls.at(-1).variables.enabled, null, "null removes the override");
+  const short = await flagsRepository.override("uitest_new_flow", ORG_A, true, "short").then(() => null, e => e);
+  assert.equal(short.code, "VALIDATION_FAILED");
+  const archived = await flagsRepository.archive("uitest_new_flow");
+  assert.equal(archived.archived, true);
+  assert.equal((await flagsRepository.update("uitest_new_flow", {defaultEnabled: false}).then(() => null, e => e)).code, "CONFLICT");
+  useFixtureApi({role: "OPS"});
+  assert.equal((await flagsRepository.create({key: "uitest_ops", description: "Ops may not", kind: "OPS", defaultEnabled: false, rolloutRing: null}).then(() => null, e => e)).code, "FORBIDDEN");
 });

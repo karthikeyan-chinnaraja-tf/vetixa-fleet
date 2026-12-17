@@ -21,6 +21,8 @@ export function actionProblem(error) {
     return {title: "Sign in again to do this", text: "This change needs a sign-in from the last 15 minutes. Sign out, sign in again, then repeat it.", code};
   }
   if (code === "FORBIDDEN" && reasonOf(error) === "SECOND_PERSON_REQUIRED") return {title: "A second Engineer must decide this", text: message, code};
+  if (code === "FORBIDDEN" && reasonOf(error) === "NOT_YOUR_SESSION") return {title: "Only the person who opened this session can use it", text: message, code};
+  if (code === "FORBIDDEN" && reasonOf(error) === "SESSION_ENDED") return {title: "This support session has ended", text: message, code};
   if (code === "FORBIDDEN") return {title: "Your role does not allow this", text: message, code};
   if (code === "CONFLICT") return {title: "Not done", text: message, code};
   if (code === "NOT_FOUND") return {title: "Not found", text: message, code};
