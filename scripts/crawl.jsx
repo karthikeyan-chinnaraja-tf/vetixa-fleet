@@ -6,6 +6,7 @@
 //   error     the wired routes while the API answers every query with an error, then while it is unreachable
 //   partial   one query fails while the rest answer: the failed part says so and the rest of the page stays
 //   more      a "Load more" that fails keeps the rows already shown
+//   changes   forms filled in and sent: what each role sees, a refusal for an old sign-in, and the page after the API answers
 // and a last pass over the screens shown before the app: sign-in, no access, API unreachable, bad config.
 import "./dom-setup.js";
 import {readFileSync} from "node:fs";
@@ -172,6 +173,88 @@ async function loadMoreFails(api, name, field, kept) {
   return true;
 }
 
+
+// ---- Changes: forms filled in and sent, as a person would ----
+const buttonsNamed = (host, name) => [...host.querySelectorAll("button")].filter(b => b.textContent.trim() === name);
+async function press(host, name, index = 0) {
+  const button = buttonsNamed(host, name)[index];
+  if (!button) throw new Error(`no button "${name}"`);
+  if (button.disabled) throw new Error(`the button "${name}" is off`);
+  React.act(() => { button.dispatchEvent(new window.MouseEvent("click", {bubbles: true})); });
+  await settle();
+}
+// Sets a controlled input, textarea or select the way React notices.
+async function fill(host, selector, value) {
+  const el = host.querySelector(selector);
+  if (!el) throw new Error(`no field ${selector}`);
+  const proto = el.tagName === "TEXTAREA" ? window.HTMLTextAreaElement : el.tagName === "SELECT" ? window.HTMLSelectElement : window.HTMLInputElement;
+  Object.getOwnPropertyDescriptor(proto.prototype, "value").set.call(el, value);
+  React.act(() => { el.dispatchEvent(new window.Event(el.tagName === "SELECT" ? "change" : "input", {bubbles: true})); });
+  await settle();
+}
+const must = (ok, message) => { if (!ok) throw new Error(message); };
+
+// Mounts a route against a fixture API with the given options and runs `steps(host, api)`.
+async function scenario(label, options, route, steps) {
+  errors.length = 0;
+  const api = createFixtureApi(SDL, options);
+  await React.act(async () => { await startSession(browserEnv(api.fetch)); });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const problems = [];
+  try {
+    React.act(() => { root.render(<App initialRoute={route}/>); });
+    await settle();
+    await steps(host, api);
+  } catch (e) {
+    problems.push("THROWN " + (e && e.message));
+  }
+  try { React.act(() => { root.unmount(); }); await settle(); } catch (e) { problems.push("THROWN on unmount " + (e && e.message)); }
+  host.remove();
+  problems.push(...errors);
+  if (problems.length) { origError("FAIL", label, "\n   " + [...new Set(problems)].slice(0, 4).join("\n   ")); return false; }
+  console.log("ok  ", label);
+  return true;
+}
+const mutationsSent = api => api.calls.filter(c => /^\s*mutation/.test(c.query));
+
+const CHANGES = [
+  ["organizations: a Viewer sees no changes", {role: "VIEWER"}, "organizations", async host => {
+    must(text(host).includes("Lakeside Veterinary Group"), "no organizations");
+    must(!buttonsNamed(host, "Manage").length, "a Viewer is offered Manage");
+  }],
+  ["organizations: Ops suspends with a reason", {role: "OPS"}, "organizations", async (host, api) => {
+    await press(host, "Manage");
+    must(!host.querySelector('select[id^="ring-"]'), "Ops is offered the ring");
+    must(text(host).includes("Changing the ring and asking to delete need the Engineer role."), "does not say what Ops cannot do");
+    await press(host, "Suspend…");
+    must(buttonsNamed(host, "Suspend")[0].disabled, "suspend is on with no reason");
+    await fill(host, "textarea", "Owner asked us to pause the account");
+    await press(host, "Suspend");
+    must(mutationsSent(api).some(c => /suspendOrganization/.test(c.query) && c.variables.reason === "Owner asked us to pause the account"), "did not send the suspension");
+    must(text(host).includes("Suspended. Suspension is recorded and shown in Fleet."), "does not say it is suspended");
+    must(text(host).includes("Recorded only: the clinic app does not refuse a suspended organization yet."), "the row does not say suspension is not enforced");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["organizations: an old sign-in reads sign in again", {reauth: true}, "organizations", async host => {
+    await press(host, "Manage");
+    await press(host, "Suspend…");
+    await fill(host, "textarea", "Owner asked us to pause the account");
+    await press(host, "Suspend");
+    must(alerts(host).some(a => a.includes("Sign in again to do this")), "does not ask to sign in again");
+  }],
+  ["organizations: an Engineer moves a ring and back", {}, "organizations", async (host, api) => {
+    await press(host, "Manage");
+    await fill(host, 'select[id^="ring-"]', "2");
+    await press(host, "Save ring");
+    must(api.fixtures.organizations[0].ring === 2 && text(host).includes("Ring 2 saved."), "the ring did not change");
+    await fill(host, 'select[id^="ring-"]', "0");
+    await press(host, "Save ring");
+    must(api.fixtures.organizations[0].ring === 0, "the ring did not go back");
+  }],
+];
+
 async function main() {
   let failures = 0;
   const run = async (label, element, expect) => { if (!(await visit(label, element, expect))) failures++; };
@@ -236,6 +319,9 @@ async function main() {
   for (const [name, field, kept] of [["sync", "devices", "Reception PC"], ["jobs", "jobRuns", "jr-first"], ["security-events", "securityEvents", "Role changed from MANAGER to CLINIC_ADMIN."], [`org-${FIXTURE_ORG.slug}-sync`, "syncFailures", "ROW_VERSION_STALE"]]) {
     if (!(await loadMoreFails(api, name, field, kept === "jr-first" ? "QueryCanceled" : kept))) failures++;
   }
+
+  console.log("\n— api mode: changes, filled in and sent —");
+  for (const [label, options, route, steps] of CHANGES) if (!(await scenario(label, options, route, steps))) failures++;
 
   console.log("\n— before the app: sign-in, no access, unreachable, bad config —");
   const gate = async (label, options, needle, onArrival) => {

@@ -7,9 +7,12 @@ const ORG_C = "8b3f4e5d-6c7b-4081-ac9d-1e2f3a4b5c6d";
 export const FIXTURE_ORG = {id: ORG_A, slug: "lakeside", name: "Lakeside Veterinary Group"};
 
 const organizations = [
-  {id: ORG_A, code: "lakeside", name: "Lakeside Veterinary Group", schemaName: "org_lakeside", status: "LIVE", createdAt: "2025-03-14T06:30:00.000Z", clinicGroupCount: 2, clinicCount: 4, activeClinicCount: 3, staffCount: 37, clientCount: 5120, patientCount: 7344, lastActivityAt: "2026-12-10T09:41:07.000Z"},
-  {id: ORG_B, code: "NORTH-GATE", name: "North Gate Animal Hospital", schemaName: "org_north_gate", status: "PROVISIONING", createdAt: "2026-12-01T10:00:00.000Z", clinicGroupCount: 0, clinicCount: 0, activeClinicCount: 0, staffCount: 0, clientCount: 0, patientCount: 0, lastActivityAt: null},
-  {id: ORG_C, code: "peepal_tree", name: "Peepal Tree Pet Clinic", schemaName: "org_peepal_tree", status: "SUSPENDED", createdAt: "2024-08-19T04:15:00.000Z", clinicGroupCount: 1, clinicCount: 1, activeClinicCount: 0, staffCount: 6, clientCount: 812, patientCount: 1033, lastActivityAt: "2026-10-02T12:00:00.000Z"},
+  {id: ORG_A, code: "lakeside", name: "Lakeside Veterinary Group", schemaName: "org_lakeside", status: "LIVE", createdAt: "2025-03-14T06:30:00.000Z", clinicGroupCount: 2, clinicCount: 4, activeClinicCount: 3, staffCount: 37, clientCount: 5120, patientCount: 7344, lastActivityAt: "2026-12-10T09:41:07.000Z",
+    ring: 0, ownerEmail: "owner@lakeside.test", schemaReady: true, liveAt: "2025-03-20T05:00:00.000Z", suspendedAt: null, suspendedReason: null},
+  {id: ORG_B, code: "NORTH-GATE", name: "North Gate Animal Hospital", schemaName: "org_north_gate", status: "PROVISIONING", createdAt: "2026-12-01T10:00:00.000Z", clinicGroupCount: 0, clinicCount: 0, activeClinicCount: 0, staffCount: 0, clientCount: 0, patientCount: 0, lastActivityAt: null,
+    ring: 2, ownerEmail: "dr.rao@northgate.test", schemaReady: false, liveAt: null, suspendedAt: null, suspendedReason: null},
+  {id: ORG_C, code: "peepal_tree", name: "Peepal Tree Pet Clinic", schemaName: "org_peepal_tree", status: "SUSPENDED", createdAt: "2024-08-19T04:15:00.000Z", clinicGroupCount: 1, clinicCount: 1, activeClinicCount: 0, staffCount: 6, clientCount: 812, patientCount: 1033, lastActivityAt: "2026-10-02T12:00:00.000Z",
+    ring: 1, ownerEmail: null, schemaReady: true, liveAt: "2024-08-20T04:15:00.000Z", suspendedAt: "2026-10-03T06:00:00.000Z", suspendedReason: "Unpaid since August; the owner asked for time to settle"},
 ];
 
 const details = {
@@ -218,6 +221,87 @@ const securitySummary = {
   byType: [{eventType: "CLINIC_ACCESS_DENIED", count: 5}, {eventType: "PERMISSION_DENIED", count: 4}, {eventType: "NEW_DEVICE", count: 3}, {eventType: "ACCOUNT_INACTIVE", count: 1}, {eventType: "ROLE_CHANGED", count: 1}],
 };
 
+
+// ---- Phase 3: building organizations, migrations, backups and approvals ----
+const FILES_TOTAL = 52;
+const op = (id, kind, status, orgId, orgName, ring, requestedAt, more = {}) => ({
+  id, kind, status, organizationId: orgId, organizationName: orgName, ring, step: null, filesApplied: 0, errorMessage: null,
+  requestedByEmail: "engineer@fleet.test", requestedAt, startedAt: null, finishedAt: null, ...more,
+});
+const BUILD_FAILED = "12_clinics.sql, statement 4: relation \"clinic_groups\" does not exist";
+const MIGRATE_FAILED = "51_reminder_snooze.sql, statement 2: column \"snoozed_until\" already exists";
+// 32 operations, most recently requested first: the failed build of North Gate leads, then migrations.
+const operations = [
+  op("op-00", "PROVISION", "FAILED", ORG_B, "North Gate Animal Hospital", 2, "2026-12-10T08:00:00.000Z", {step: "Applying migration files", filesApplied: 11, errorMessage: BUILD_FAILED, requestedByEmail: "ops@fleet.test", startedAt: "2026-12-10T08:04:00.000Z", finishedAt: "2026-12-10T08:04:09.000Z"}),
+  op("op-01", "MIGRATE", "FAILED", ORG_C, "Peepal Tree Pet Clinic", 1, "2026-12-09T22:00:00.000Z", {step: "Applying migration files", filesApplied: 0, errorMessage: MIGRATE_FAILED, startedAt: "2026-12-09T22:05:00.000Z", finishedAt: "2026-12-09T22:05:02.000Z"}),
+  op("op-02", "MIGRATE", "SUCCEEDED", ORG_A, "Lakeside Veterinary Group", 0, "2026-12-09T21:00:00.000Z", {step: "Done", filesApplied: 1, startedAt: "2026-12-09T21:03:00.000Z", finishedAt: "2026-12-09T21:03:04.000Z"}),
+  ...Array.from({length: 29}, (_, n) => op(`op-${pad(n + 3)}`, "MIGRATE", "SUCCEEDED", n % 2 ? ORG_C : ORG_A, n % 2 ? "Peepal Tree Pet Clinic" : "Lakeside Veterinary Group", n % 2 ? 1 : 0,
+    `2026-11-${pad(28 - Math.floor(n / 2))}T21:${n % 2 ? "30" : "00"}:00.000Z`, {step: "Done", filesApplied: 1 + (n % 3), startedAt: `2026-11-${pad(28 - Math.floor(n / 2))}T21:${n % 2 ? "33" : "03"}:00.000Z`, finishedAt: `2026-11-${pad(28 - Math.floor(n / 2))}T21:${n % 2 ? "33" : "03"}:05.000Z`})),
+];
+
+const gate = (id, label, required, passed, detail = null) => ({id, label, required, passed, detail});
+const gatesFor = (built, owner, more) => [
+  gate("schema-built", "Schema built", true, built),
+  gate("owner-invited", "Owner invited", true, more.invited, owner),
+  gate("owner-signed-in", "Owner has signed in", true, more.signedIn),
+  gate("first-clinic", "First clinic created", true, more.clinic, "The owner creates it in the clinic app."),
+  gate("device-reported", "A device has reported in", false, more.device),
+  gate("backup-taken", "A backup exists", false, more.backup),
+  gate("medicines-loaded", "Medicines catalog loaded", false, more.medicines, "A new organization starts with no medicines."),
+];
+const provisioning = {
+  [ORG_A]: {operation: null, gates: gatesFor(true, "owner@lakeside.test", {invited: true, signedIn: true, clinic: true, device: true, backup: true, medicines: true})},
+  [ORG_B]: {operation: "op-00", gates: gatesFor(false, "dr.rao@northgate.test", {invited: false, signedIn: false, clinic: false, device: false, backup: false, medicines: false})},
+  [ORG_C]: {operation: null, gates: gatesFor(true, null, {invited: false, signedIn: false, clinic: true, device: false, backup: true, medicines: false})},
+};
+
+const migrations = {
+  filesTotal: FILES_TOTAL, newestFile: "51_reminder_snooze.sql",
+  rings: [
+    {ring: 0, organizationCount: 1, behindCount: 1, blockedReason: null},
+    {ring: 1, organizationCount: 1, behindCount: 1, blockedReason: "Ring 0 is not finished: Lakeside Veterinary Group still behind."},
+    {ring: 2, organizationCount: 0, behindCount: 0, blockedReason: null},
+  ],
+  organizations: [
+    {organizationId: ORG_A, organizationName: "Lakeside Veterinary Group", schemaName: "org_lakeside", ring: 0, status: "LIVE", filesApplied: 50, filesPending: 2, baseline: true, lastAppliedAt: "2026-12-09T21:03:04.000Z", lastOperation: null},
+    {organizationId: ORG_C, organizationName: "Peepal Tree Pet Clinic", schemaName: "org_peepal_tree", ring: 1, status: "SUSPENDED", filesApplied: 51, filesPending: 1, baseline: false, lastAppliedAt: "2026-11-28T21:33:05.000Z", lastOperation: null},
+  ],
+};
+const emptyMigrations = {filesTotal: FILES_TOTAL, newestFile: "51_reminder_snooze.sql", rings: [0, 1, 2].map(ring => ({ring, organizationCount: 0, behindCount: 0, blockedReason: null})), organizations: []};
+
+const backup = (id, status, startedAt, more = {}) => ({
+  id, kind: "MANUAL", status, location: null, sizeBytes: null, sha256: null, tableCount: null, rowCount: null, errorMessage: null,
+  startedAt, finishedAt: null, restoreTest: null, ...more,
+});
+const backups = {
+  [ORG_A]: [
+    backup("b-a1", "SUCCEEDED", "2026-12-09T20:00:00.000Z", {location: "s3://vetixa-backups-dev/org_lakeside/2026-12-09T20-00.dump", sizeBytes: 429916160, sha256: "9c1e44a0b7d2c3e4f5a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2", tableCount: 74, rowCount: 1284033, finishedAt: "2026-12-09T20:01:02.000Z",
+      restoreTest: {id: "rt-a1", status: "PASSED", tablesCompared: 74, rowsCompared: 1284033, mismatches: 0, errorMessage: null, startedAt: "2026-12-09T20:05:00.000Z", finishedAt: "2026-12-09T20:09:40.000Z"}}),
+    backup("b-a2", "FAILED", "2026-12-02T20:00:00.000Z", {errorMessage: "pg_dump: error: query was canceled due to statement timeout", finishedAt: "2026-12-02T20:15:00.000Z"}),
+    backup("b-a3", "SUCCEEDED", "2026-11-25T20:00:00.000Z", {kind: "NIGHTLY", location: "s3://vetixa-backups-dev/org_lakeside/2026-11-25T20-00.dump", sizeBytes: 418381824, sha256: "1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e", tableCount: 74, rowCount: 1270110, finishedAt: "2026-11-25T20:01:00.000Z",
+      restoreTest: {id: "rt-a3", status: "FAILED", tablesCompared: 74, rowsCompared: 1270108, mismatches: 2, errorMessage: "2 tables differ: visits, invoices", startedAt: "2026-11-25T20:05:00.000Z", finishedAt: "2026-11-25T20:10:00.000Z"}}),
+  ],
+  [ORG_C]: [
+    backup("b-c1", "FAILED", "2026-12-08T20:00:00.000Z", {errorMessage: "Could not write to the backup bucket", finishedAt: "2026-12-08T20:00:30.000Z"}),
+    backup("b-c2", "SUCCEEDED", "2026-09-30T20:00:00.000Z", {location: "s3://vetixa-backups-dev/org_peepal_tree/2026-09-30T20-00.dump", sizeBytes: 52428800, tableCount: 74, rowCount: 98012, finishedAt: "2026-09-30T20:00:40.000Z"}),
+  ],
+};
+
+const approval = (id, action, status, orgId, orgName, requestedAt, more = {}) => ({
+  id, action, status, organizationId: orgId, organizationName: orgName, backupId: null, reason: "", requestedByEmail: "second.engineer@fleet.test", requestedAt,
+  decidedByEmail: null, decidedAt: null, decisionNote: null, executedAt: null,
+  expiresAt: new Date(Date.parse(requestedAt) + 24 * 3600000).toISOString(), ...more,
+});
+const OLD_MILL = "9c4a5f6e-7d8c-4192-bdae-2f3a4b5c6d7e";
+const approvals = [
+  approval("ap-1", "DELETE_ORGANIZATION", "PENDING", ORG_C, "Peepal Tree Pet Clinic", "2026-12-10T07:00:00.000Z", {reason: "The owner closed the clinic and asked us to stop the account."}),
+  approval("ap-2", "RESTORE_ORGANIZATION", "PENDING", ORG_A, "Lakeside Veterinary Group", "2026-12-10T06:30:00.000Z", {backupId: "b-a1", reason: "A bulk import on 9 Dec overwrote 300 patient records.", requestedByEmail: "engineer@fleet.test"}),
+  approval("ap-3", "RESTORE_ORGANIZATION", "APPROVED", ORG_C, "Peepal Tree Pet Clinic", "2026-12-09T10:00:00.000Z", {backupId: "b-c2", reason: "Restore the September copy for the owner's records.", decidedByEmail: "engineer@fleet.test", decidedAt: "2026-12-09T11:00:00.000Z"}),
+  approval("ap-4", "DELETE_ORGANIZATION", "EXECUTED", OLD_MILL, "Old Mill Vets", "2026-12-05T09:00:00.000Z", {reason: "Trial ended; the owner did not continue.", decidedByEmail: "engineer@fleet.test", decidedAt: "2026-12-05T10:00:00.000Z", decisionNote: "Checked with the owner by phone.", executedAt: "2026-12-05T10:00:00.000Z"}),
+  approval("ap-5", "RESTORE_ORGANIZATION", "REJECTED", ORG_A, "Lakeside Veterinary Group", "2026-12-03T09:00:00.000Z", {backupId: "b-a3", reason: "Owner says yesterday's invoices are wrong.", decidedByEmail: "engineer@fleet.test", decidedAt: "2026-12-03T09:30:00.000Z", decisionNote: "The invoices were fixed in the app; no restore needed."}),
+  approval("ap-6", "DELETE_ORGANIZATION", "EXPIRED", ORG_A, "Lakeside Veterinary Group", "2026-11-20T09:00:00.000Z", {reason: "Asked by mistake during a test of the form."}),
+];
+
 const summaryA = summaryOf(ORG_A, devices);
 const overview = {
   generatedAt: "2026-12-10T09:46:00.000Z",
@@ -261,5 +345,11 @@ export function makeFixtures({empty = false} = {}) {
     jobRuns: empty ? [] : jobRuns,
     securitySummary: {[ORG_A]: securitySummary},
     securityEvents: {[ORG_A]: securityEvents},
+    filesTotal: FILES_TOTAL,
+    operations: empty ? [] : operations,
+    provisioning,
+    migrations: empty ? emptyMigrations : migrations,
+    backups: empty ? {} : backups,
+    approvals: empty ? [] : approvals,
   }));
 }

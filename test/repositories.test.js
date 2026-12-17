@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {useFixtureApi, useSampleMode} from "./support/withFixtureApi.js";
 import {FIXTURE_ORG} from "./fixtures/fleetFixtures.js";
 import {organizationsRepository} from "../src/features/organizations/infrastructure/organizations.repository.js";
+import {actionProblem} from "../src/shared/domain/actions.js";
 import {orgDetailRepository} from "../src/features/org-detail/infrastructure/org-detail.repository.js";
 import {auditRepository} from "../src/features/audit/infrastructure/audit.repository.js";
 import {referenceDataRepository} from "../src/features/reference-data/infrastructure/reference-data.repository.js";
@@ -27,7 +28,10 @@ test("organizations: one row per organization, with only what the API returns", 
     id: FIXTURE_ORG.id, name: "Lakeside Veterinary Group", mark: "LV", color: page.rows[0].color, schema: "org_lakeside", state: "live", route: "org-lakeside",
     groups: 2, clinics: 4, activeClinics: 3, staff: 37, clients: 5120, patients: 7344,
     createdAt: "2025-03-14T06:30:00.000Z", lastActivityAt: "2026-12-10T09:41:07.000Z",
+    status: "LIVE", ring: 0, owner: "owner@lakeside.test", schemaReady: true, liveAt: "2025-03-20T05:00:00.000Z", suspendedAt: null, suspendedReason: "",
   });
+  assert.deepEqual([page.rows[2].status, page.rows[2].ring, page.rows[2].owner, page.rows[2].suspendedReason], ["SUSPENDED", 1, "", "Unpaid since August; the owner asked for time to settle"]);
+  assert.equal(page.rows[1].schemaReady, false);
   assert.match(page.rows[0].color, /^#[0-9a-f]{6}$/);
   assert.deepEqual(page.rows.map(r => r.state), ["live", "provisioning", "suspended"]);
   assert.deepEqual(page.rows.map(r => r.route), ["org-lakeside", "org-northgate", "org-peepaltree"]);
@@ -500,4 +504,48 @@ test("an organization the API does not know is refused with NOT_FOUND, for every
   for (const load of [() => syncRepository.summary(missing), () => syncRepository.devices(missing, EMPTY_DEVICE_FILTER, null), () => syncRepository.failures(missing, null), () => securityEventsRepository.summary(missing), () => securityEventsRepository.events({organizationId: missing}, null)]) {
     await assert.rejects(load(), e => e.kind === "api" && e.code === "NOT_FOUND");
   }
+});
+
+test("organizations: setting the ring answers with the organization's new row", async () => {
+  const api = useFixtureApi();
+  const row = await organizationsRepository.setRing(FIXTURE_ORG.id, 2);
+  assert.equal(row.ring, 2);
+  assert.equal(row.id, FIXTURE_ORG.id);
+  assert.equal(row.route, "org-lakeside");
+  assert.deepEqual(api.calls.at(-1).variables, {organizationId: FIXTURE_ORG.id, ring: 2});
+});
+
+test("organizations: suspend and resume carry the reason and come back as the new row", async () => {
+  useFixtureApi();
+  const suspended = await organizationsRepository.suspend(FIXTURE_ORG.id, "Owner asked to pause the account");
+  assert.deepEqual([suspended.status, suspended.state, suspended.suspendedReason], ["SUSPENDED", "suspended", "Owner asked to pause the account"]);
+  const resumed = await organizationsRepository.resume(FIXTURE_ORG.id, "Owner paid the overdue invoice");
+  assert.deepEqual([resumed.status, resumed.suspendedAt, resumed.suspendedReason], ["LIVE", null, ""]);
+});
+
+test("organizations: an old sign-in is refused with REAUTH_REQUIRED, which reads as sign in again", async () => {
+  useFixtureApi({reauth: true});
+  const error = await organizationsRepository.suspend(FIXTURE_ORG.id, "Owner asked to pause the account").then(() => null, e => e);
+  assert.equal(error.code, "FORBIDDEN");
+  assert.deepEqual(error.details, {reason: "REAUTH_REQUIRED"});
+  assert.equal(actionProblem(error).title, "Sign in again to do this");
+  assert.equal((await organizationsRepository.setRing(FIXTURE_ORG.id, 1)).ring, 1, "setting the ring does not need a fresh sign-in");
+});
+
+test("organizations: a role below the bar is refused, as the API does", async () => {
+  useFixtureApi({role: "OPS"});
+  const error = await organizationsRepository.setRing(FIXTURE_ORG.id, 1).then(() => null, e => e);
+  assert.equal(error.code, "FORBIDDEN");
+  assert.equal(actionProblem(error).title, "Your role does not allow this");
+  useFixtureApi({role: "VIEWER"});
+  assert.equal((await organizationsRepository.suspend(FIXTURE_ORG.id, "a long enough reason").then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+test("organizations: asking to delete makes a pending approval and leaves the organization as it is", async () => {
+  useFixtureApi();
+  const approval = await organizationsRepository.requestDelete(FIXTURE_ORG.id, "  The owner closed the practice  ");
+  assert.deepEqual([approval.action, approval.status, approval.organizationId, approval.reason, approval.canDecide], ["DELETE_ORGANIZATION", "PENDING", FIXTURE_ORG.id, "The owner closed the practice", false]);
+  assert.equal((await organizationsRepository.load()).rows[0].status, "LIVE");
+  const again = await organizationsRepository.requestDelete(FIXTURE_ORG.id, "The owner closed the practice").then(() => null, e => e);
+  assert.equal(again.code, "CONFLICT");
 });

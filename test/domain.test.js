@@ -7,7 +7,10 @@ import {statusFromDaysLate, SUB_STATUS, LIFECYCLE} from "../src/shared/domain/su
 import {MODULES, menuFor, itemById, sectionOf} from "../src/shared/ui/shell/navigation.js";
 import {toApiFilter, EMPTY_FILTER, teamKpis} from "../src/features/audit/domain/audit.rules.js";
 import {resolvePreferences, PREFERENCES, ROLES, PERMISSIONS, can} from "../src/features/settings/domain/settings.rules.js";
-import {stateChips, filterOrganizations, organizationTotals} from "../src/features/organizations/domain/organizations.rules.js";
+import {stateChips, filterOrganizations, organizationTotals, actionsFor, replaceRow} from "../src/features/organizations/domain/organizations.rules.js";
+import {roleAtLeast, canDo, ACTION_ROLE, NEEDS_FRESH_SIGN_IN} from "../src/shared/domain/fleetRoles.js";
+import {reasonProblem, actionProblem, needsFreshSignIn, MIN_REASON} from "../src/shared/domain/actions.js";
+import {orgStatus, operationStatus, approvalStatus, approvalAction, ringLabel} from "../src/shared/domain/tenancy.js";
 import {rolloutLabel, sizeLabel, shortHash, channelLabel, versionTag} from "../src/features/app-releases/domain/app-releases.rules.js";
 import {num, plural} from "../src/shared/domain/numbers.js";
 import {DEVICE_STATES, deviceState, deviceRowTone, syncKpis, deviceStateChips, versionChoices, versionShares, EMPTY_DEVICE_FILTER, THRESHOLDS_NOTE} from "../src/shared/domain/deviceState.js";
@@ -349,4 +352,59 @@ test("fleet overview: dead-letter messages read as unknown when the queues could
   const unknown = kpi({totals, deadLetters: null}, "Dead-letter messages");
   assert.deepEqual([unknown.value, unknown.sub, unknown.tone], ["Unknown", "the queues could not be read", "warn"]);
   assert.equal(kpi({totals, deadLetters: 2}, "Organizations").sub, "5 clinics · 43 staff");
+});
+
+test("roles: Viewer < Ops < Engineer, and an unknown role can do nothing", () => {
+  assert.ok(roleAtLeast("ENGINEER", "OPS") && roleAtLeast("OPS", "OPS") && roleAtLeast("VIEWER", "VIEWER"));
+  assert.ok(!roleAtLeast("VIEWER", "OPS") && !roleAtLeast("OPS", "ENGINEER") && !roleAtLeast(null, "VIEWER") && !roleAtLeast("ROOT", "VIEWER"));
+  assert.ok(!roleAtLeast("ENGINEER", "NOBODY"));
+});
+
+test("roles: each change has the role the admin API's handler map gives it", () => {
+  assert.deepEqual(Object.entries(ACTION_ROLE).filter(([, r]) => r === "OPS").map(([a]) => a).sort(), ["inviteOwner", "markLive", "provision", "resume", "retryProvisioning", "suspend"]);
+  assert.deepEqual(Object.entries(ACTION_ROLE).filter(([, r]) => r === "ENGINEER").map(([a]) => a).sort(), ["decideApproval", "requestApproval", "runMigrations", "setRing"]);
+  assert.ok(canDo("OPS", "suspend") && !canDo("OPS", "setRing") && !canDo("VIEWER", "provision") && canDo("ENGINEER", "decideApproval"));
+  assert.equal(canDo("ENGINEER", "dropEverything"), false);
+  assert.deepEqual(NEEDS_FRESH_SIGN_IN, ["suspend", "resume", "runMigrations", "decideApproval"]);
+});
+
+test("a reason is at least 10 characters once trimmed", () => {
+  assert.equal(MIN_REASON, 10);
+  assert.match(reasonProblem("   short   "), /at least 10 characters/);
+  assert.match(reasonProblem(""), /at least 10/);
+  assert.equal(reasonProblem("0123456789"), null);
+  assert.match(reasonProblem("x".repeat(1001)), /under 1,000/);
+});
+
+test("a refused change: an old sign-in, a second person, a role, a conflict", () => {
+  const err = (code, details, message = "m") => ({code, details, message, requestId: "r"});
+  assert.ok(needsFreshSignIn(err("FORBIDDEN", {reason: "REAUTH_REQUIRED"})));
+  assert.ok(!needsFreshSignIn(err("FORBIDDEN", {requiredRole: "OPS"})));
+  assert.equal(actionProblem(err("FORBIDDEN", {reason: "REAUTH_REQUIRED"})).title, "Sign in again to do this");
+  assert.equal(actionProblem(err("FORBIDDEN", {reason: "SECOND_PERSON_REQUIRED"})).title, "A second Engineer must decide this");
+  assert.equal(actionProblem(err("FORBIDDEN", null)).title, "Your role does not allow this");
+  assert.deepEqual(actionProblem(err("CONFLICT", null, "Only a live organization can be suspended.")), {title: "Not done", text: "Only a live organization can be suspended.", code: "CONFLICT"});
+  assert.equal(actionProblem(null).code, "INTERNAL");
+});
+
+test("tenancy words: statuses the API may add later are shown by their own name", () => {
+  assert.deepEqual(orgStatus("DELETED"), {tone: "idle", label: "Deleted"});
+  assert.equal(orgStatus("ARCHIVED").label, "ARCHIVED");
+  assert.equal(operationStatus("FAILED").tone, "crit");
+  assert.equal(approvalStatus("EXECUTED").label, "Carried out");
+  assert.equal(approvalAction("RESTORE_ORGANIZATION"), "Restore organization");
+  assert.equal(ringLabel(0), "Ring 0");
+});
+
+test("organizations: what a person may change depends on the role and the organization's status", () => {
+  const as = role => action => canDo(role, action);
+  const live = {status: "LIVE"}, suspended = {status: "SUSPENDED"}, deleted = {status: "DELETED"};
+  assert.deepEqual(actionsFor(live, as("ENGINEER")), {setRing: true, suspend: true, resume: false, requestDelete: true, any: true, engineerOnly: false});
+  assert.deepEqual(actionsFor(suspended, as("OPS")), {setRing: false, suspend: false, resume: true, requestDelete: false, any: true, engineerOnly: true});
+  assert.equal(actionsFor(live, as("VIEWER")).any, false);
+  assert.equal(actionsFor(deleted, as("ENGINEER")).any, false, "nothing is changed on a deleted organization");
+  assert.equal(actionsFor({state: "live"}, as("ENGINEER")).any, false, "a sample row has no status and allows nothing");
+  assert.deepEqual(stateChips([{state: "deleted"}]).map(c => c.id), ["all", "live", "provisioning", "suspended", "deleted"]);
+  const page = {source: "api", total: 2, rows: [{id: "a", ring: 0}, {id: "b", ring: 1}]};
+  assert.deepEqual(replaceRow(page, {id: "b", ring: 2}).rows, [{id: "a", ring: 0}, {id: "b", ring: 2}]);
 });

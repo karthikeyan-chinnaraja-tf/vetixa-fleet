@@ -15,6 +15,9 @@ import {OVERVIEW_QUERY} from "../src/features/overview/infrastructure/overview.r
 import {QUEUES_QUERY} from "../src/features/sync/infrastructure/sync.repository.js";
 import {JOBS_QUERY, JOB_RUNS_QUERY} from "../src/features/jobs/infrastructure/jobs.repository.js";
 import {SECURITY_SUMMARY_QUERY, SECURITY_EVENTS_QUERY} from "../src/features/security-events/infrastructure/security-events.repository.js";
+import {SET_RING, SUSPEND, RESUME} from "../src/features/organizations/infrastructure/organizations.repository.js";
+import {REQUEST_APPROVAL} from "../src/shared/infrastructure/approvals.js";
+import {OPERATIONS_QUERY} from "../src/shared/infrastructure/operations.js";
 import {SETTINGS_QUERY, SAVE_PREFERENCES as SETTINGS_SAVE} from "../src/features/settings/infrastructure/settings.repository.js";
 
 const schema = parseSchema(readFileSync(new URL("./fixtures/fleet.schema.gql", import.meta.url), "utf8"));
@@ -25,18 +28,23 @@ const DOCUMENTS = {
   DIRECTORY_QUERY, CLINICS_QUERY, ACTIVITY_QUERY, ORGS_QUERY, REFERENCE_DATA_QUERY, APP_RELEASES_QUERY, SETTINGS_QUERY, SETTINGS_SAVE,
   ORGANIZATION_CHOICES_QUERY, ORGANIZATION_CLINICS_QUERY, OVERVIEW_QUERY, DEVICE_VERSIONS_QUERY, SYNC_SUMMARY_QUERY, DEVICES_QUERY, SYNC_FAILURES_QUERY, QUEUES_QUERY,
   JOBS_QUERY, JOB_RUNS_QUERY, SECURITY_SUMMARY_QUERY, SECURITY_EVENTS_QUERY,
+  SET_RING, SUSPEND, RESUME, REQUEST_APPROVAL, OPERATIONS_QUERY,
 };
 
 for (const [name, document] of Object.entries(DOCUMENTS)) {
   test(`${name} is valid against the SDL`, () => { assert.deepEqual(check(document), []); });
 }
 
-test("the app only uses fields the SDL has: every root field it calls is one of the eighteen queries or the one mutation", () => {
+const sdlRoots = kind => Object.keys(schema.types[kind].fields);
+
+test("the app only uses fields the SDL has, and every root field it calls is listed here", () => {
   const roots = new Set();
   for (const document of Object.values(DOCUMENTS)) for (const s of parseOperation(document).selections) roots.add(s.name);
+  for (const name of roots) assert.ok([...sdlRoots("Query"), ...sdlRoots("Mutation")].includes(name), name);
   assert.deepEqual([...roots].sort(), [
-    "activity", "appReleases", "auditEvents", "dataAccessEvents", "devices", "jobRuns", "jobs", "me", "organization", "organizations", "overview", "queues",
-    "referenceData", "savePreferences", "securityEvents", "securitySummary", "syncFailures", "syncSummary", "team",
+    "activity", "appReleases", "auditEvents", "dataAccessEvents", "devices", "jobRuns", "jobs", "me", "operations", "organization", "organizations", "overview", "queues",
+    "referenceData", "requestApproval", "resumeOrganization", "savePreferences", "securityEvents", "securitySummary", "setOrganizationRing", "suspendOrganization",
+    "syncFailures", "syncSummary", "team",
   ]);
 });
 

@@ -25,6 +25,7 @@ export const ORG_STATE = {
   live: {tone: "ok", label: "Live"},
   provisioning: {tone: "info", label: "Onboarding"},
   suspended: {tone: "warn", label: "Suspended"},
+  deleted: {tone: "idle", label: "Deleted"},
   unknown: {tone: "idle", label: "Unknown"},
 };
 // A clinic or group status from the API, for a pill. Only ACTIVE is known to be healthy.

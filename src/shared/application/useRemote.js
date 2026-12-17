@@ -1,5 +1,5 @@
 // useRemote.js — loads something a page needs and says where the load stands.
-//   useRemote(loader, deps)        one value:  {status, data, error, reload}
+//   useRemote(loader, deps)        one value:  {status, data, error, reload, update}
 //   usePaged(loadPage, deps)       a cursor-paged list: {status, items, error, hasMore, loadingMore, moreError, loadMore, reload}
 // status is "loading", "error" or "ready". The reducers are plain functions so they can be tested without a DOM.
 import React from "react";
@@ -11,6 +11,7 @@ export function remoteReducer(state, action) {
     case "load": return {status: "loading", data: null, error: null};
     case "ready": return {status: "ready", data: action.data, error: null};
     case "fail": return {status: "error", data: null, error: action.error};
+    case "update": return state.status === "ready" ? {...state, data: action.fn(state.data)} : state;
     default: return state;
   }
 }
@@ -28,7 +29,9 @@ export function useRemote(loader, deps = []) {
     return () => { current = false; };
   }, [...deps, attempt]);
   const reload = React.useCallback(() => setAttempt(n => n + 1), []);
-  return {...state, reload};
+  // Replaces what is shown after a change the API answered, without loading the page again.
+  const update = React.useCallback(fn => dispatch({type: "update", fn}), []);
+  return {...state, reload, update};
 }
 
 export const PAGED_START = {status: "loading", items: [], cursor: null, error: null, loadingMore: false, moreError: null};
