@@ -19,7 +19,7 @@ import {createFixtureApi, LOCAL_CONFIG} from "../test/support/fixtureApi.js";
 import {FIXTURE_ORG} from "../test/fixtures/fleetFixtures.js";
 
 const SDL = readFileSync("test/fixtures/fleet.schema.gql", "utf8");
-const WIRED = ["overview", "organizations", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings"];
+const WIRED = ["overview", "organizations", "provisioning", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings"];
 const ORG_ROUTES = orgRouteNames(FIXTURE_ORG.slug);
 // An organization that is still being set up: no clinics, no devices, nothing reported.
 const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync"];
@@ -113,6 +113,7 @@ function failed(needle) {
 const SHOWS = {
   "overview": "Counted 10 Dec 2026",
   "organizations": "Lakeside Veterinary Group",
+  "provisioning": "relation \"clinic_groups\" does not exist",
   "sync": "Reception PC",
   "jobs": "Every day at 00:30 UTC",
   "security-events": "Role changed from MANAGER to CLINIC_ADMIN.",
@@ -128,6 +129,7 @@ const orgTabShows = name => (name.endsWith("-clinics") ? "Lakeside Exotics Kochi
 // Text that must never reach a page that reads the API: the sample numbers of the design.
 const SAMPLE_ONLY = {
   "overview": ["Service health", "Data-quality checks", "Recent ops activity", "Harborview Pet Care", "p95"],
+  "provisioning": ["Brightwater", "Fernhill", "Alderway", "Draft saved"],
   "sync": ["Server pipeline", "Why pushes were rejected", "Heartbeat contract", "Harborview"],
   "jobs": ["dunning-reminders", "Next up", "What every job must do"],
   "security-events": ["Failed sign-ins by org", "Thresholds", "What Fleet can do to a user", "Lockouts 24h", "Dubai"],
@@ -244,6 +246,34 @@ const CHANGES = [
     await press(host, "Suspend");
     must(alerts(host).some(a => a.includes("Sign in again to do this")), "does not ask to sign in again");
   }],
+  ["provisioning: a Viewer reads, and is told why there is no form", {role: "VIEWER"}, "provisioning", async host => {
+    must(text(host).includes("Starting a new organization needs the Ops or Engineer role."), "no role line for the form");
+    must(text(host).includes("Inviting the owner and marking live need the Ops or Engineer role."), "no role line for the gates");
+    must(!buttonsNamed(host, "Provision").length && !buttonsNamed(host, "Retry the build").length, "a Viewer is offered a change");
+  }],
+  ["provisioning: Ops provisions an organization and sees its build queued", {role: "OPS"}, "provisioning", async (host, api) => {
+    must(buttonsNamed(host, "Provision")[0].disabled, "provision is on with an empty form");
+    await fill(host, "#np-name", "Brightwater Vets");
+    await fill(host, "#np-code", "Brightwater");
+    must(text(host).includes("Schema org_brightwater."), "the code was not put in lower case, or no schema name shown");
+    await fill(host, "#np-owner", "Sneha Iyer");
+    await fill(host, "#np-email", "sneha@brightwater.in");
+    await press(host, "Provision");
+    const sent = mutationsSent(api).find(c => /provisionOrganization/.test(c.query));
+    must(sent && sent.variables.input.code === "brightwater" && sent.variables.input.ring === 2, "did not send the new organization");
+    must(text(host).includes("Brightwater Vets is listed and the build of its schema is queued."), "does not say it is queued");
+    must(host.querySelector("#pv-org").value === api.fixtures.organizations[3].id, "does not open the new organization");
+    must(text(host).includes("Waiting for the background runner."), "does not show the queued build");
+    must(!alerts(host).length, "shows an error: " + alerts(host)[0]);
+  }],
+  ["provisioning: inviting the owner shows the password once", {}, "provisioning", async host => {
+    await fill(host, "#pv-org", "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b");
+    await press(host, "Issue a new temporary password");
+    must(text(host).includes("Fx7!tempPass-2026"), "the password is not shown");
+    must(text(host).includes("It will not be shown again."), "no warning that it is shown once");
+    await press(host, "I have passed it on");
+    must(!text(host).includes("Fx7!tempPass-2026"), "the password is still shown");
+  }],
   ["organizations: an Engineer moves a ring and back", {}, "organizations", async (host, api) => {
     await press(host, "Manage");
     await fill(host, 'select[id^="ring-"]', "2");
@@ -285,7 +315,7 @@ async function main() {
   api = await startApi({empty: true});
   const EMPTY_SHOWS = {
     "overview": "The queues could not be read, so the number of dead-letter messages is unknown.",
-    "organizations": "There are no organizations yet", "app-releases": "The release bucket is not readable", "reference-data": "There are no organizations yet",
+    "organizations": "There are no organizations yet", "provisioning": "No operation has been queued yet.", "app-releases": "The release bucket is not readable", "reference-data": "There are no organizations yet",
     "sync": "The local API has no queues to read.", "jobs": "The admin API reports no scheduled jobs.", "security-events": "There are no organizations yet",
     "audit": "Nobody is on the team yet", "console-settings": "Nobody is on the team yet",
   };
@@ -307,6 +337,7 @@ async function main() {
     [`org-${FIXTURE_ORG.slug}-sync`, ["syncSummary"], "Reception PC"], [`org-${FIXTURE_ORG.slug}-sync`, ["devices"], "ROW_VERSION_STALE"], [`org-${FIXTURE_ORG.slug}-sync`, ["syncFailures"], "Reception PC"],
     ["jobs", ["jobRuns"], "reminder-due-scan"],
     ["security-events", ["securitySummary"], "Role changed from MANAGER to CLINIC_ADMIN."], ["security-events", ["securityEvents"], "Events in 24 hours"],
+    ["provisioning", ["provisioning"], "Build schema"], ["provisioning", ["operations"], "Required"],
     ["app-releases", ["overview"], "5.2.1"], ["app-releases", ["appReleases"], "The fixture API was told to fail appReleases"],
   ];
   for (const [name, failOnly, kept] of PARTIAL) {

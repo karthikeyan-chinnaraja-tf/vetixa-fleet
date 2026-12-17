@@ -12,3 +12,4 @@ export {useTheme, THEME_IDS} from "./theme.js";
 export {useMenu} from "./menu.js";
 export {useViewport} from "./viewport.js";
 export * from "./actionBits.jsx";
+export * from "./tenancyBits.jsx";

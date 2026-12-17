@@ -5,6 +5,7 @@ import {useFixtureApi, useSampleMode} from "./support/withFixtureApi.js";
 import {FIXTURE_ORG} from "./fixtures/fleetFixtures.js";
 import {organizationsRepository} from "../src/features/organizations/infrastructure/organizations.repository.js";
 import {actionProblem} from "../src/shared/domain/actions.js";
+import {provisioningRepository, toProvisionInput} from "../src/features/provisioning/infrastructure/provisioning.repository.js";
 import {orgDetailRepository} from "../src/features/org-detail/infrastructure/org-detail.repository.js";
 import {auditRepository} from "../src/features/audit/infrastructure/audit.repository.js";
 import {referenceDataRepository} from "../src/features/reference-data/infrastructure/reference-data.repository.js";
@@ -548,4 +549,80 @@ test("organizations: asking to delete makes a pending approval and leaves the or
   assert.equal((await organizationsRepository.load()).rows[0].status, "LIVE");
   const again = await organizationsRepository.requestDelete(FIXTURE_ORG.id, "The owner closed the practice").then(() => null, e => e);
   assert.equal(again.code, "CONFLICT");
+});
+
+const ORG_B = "7a2e3d4c-5b6a-4f70-9b8c-0d1e2f3a4b5c";
+
+test("provisioning: the organizations to pick from, with their status and owner", async () => {
+  useFixtureApi();
+  const page = await provisioningRepository.load();
+  assert.equal(page.source, "api");
+  assert.deepEqual(page.orgs.map(o => [o.name, o.status, o.owner]), [
+    ["Lakeside Veterinary Group", "LIVE", "owner@lakeside.test"], ["North Gate Animal Hospital", "PROVISIONING", "dr.rao@northgate.test"], ["Peepal Tree Pet Clinic", "SUSPENDED", ""],
+  ]);
+  useSampleMode();
+  assert.equal((await provisioningRepository.load()).source, "sample");
+});
+
+test("provisioning: a failed build, the database's message, and seven gates of which four are required", async () => {
+  useFixtureApi();
+  const p = await provisioningRepository.provisioning(ORG_B);
+  assert.equal(p.organization.name, "North Gate Animal Hospital");
+  assert.equal(p.organization.schemaReady, false);
+  assert.deepEqual(p.operation, {
+    id: "op-00", kind: "PROVISION", status: "FAILED", organizationId: ORG_B, organization: "North Gate Animal Hospital", ring: 2, step: "Applying migration files", filesApplied: 11,
+    error: "12_clinics.sql, statement 4: relation \"clinic_groups\" does not exist", requestedBy: "ops@fleet.test", requestedAt: "2026-12-10T08:00:00.000Z",
+    startedAt: "2026-12-10T08:04:00.000Z", finishedAt: "2026-12-10T08:04:09.000Z",
+  });
+  assert.equal(p.filesTotal, 52);
+  assert.deepEqual(p.gates.filter(g => g.required).map(g => g.id), ["schema-built", "owner-invited", "owner-signed-in", "first-clinic"]);
+  assert.deepEqual(p.gates.filter(g => !g.required).map(g => g.id), ["device-reported", "backup-taken", "medicines-loaded"]);
+  assert.equal(p.gates[1].detail, "dr.rao@northgate.test");
+  assert.equal(p.canGoLive, false);
+  const lakeside = await provisioningRepository.provisioning(FIXTURE_ORG.id);
+  assert.equal(lakeside.operation, null, "an organization Fleet did not build has no build");
+});
+
+test("provisioning: the form goes to the API trimmed, with the email in lower case and the ring as a number", async () => {
+  const api = useFixtureApi();
+  assert.deepEqual(toProvisionInput({name: " Brightwater Vets ", code: "brightwater", ownerName: " Sneha Iyer", ownerEmail: " Sneha@Brightwater.IN ", ring: "1"}),
+    {name: "Brightwater Vets", code: "brightwater", ownerName: "Sneha Iyer", ownerEmail: "sneha@brightwater.in", ring: 1});
+  const p = await provisioningRepository.provision({name: "Brightwater Vets", code: "brightwater", ownerName: "Sneha Iyer", ownerEmail: "sneha@brightwater.in", ring: "2"});
+  assert.deepEqual([p.organization.name, p.organization.status, p.organization.schema, p.organization.ring, p.organization.schemaReady], ["Brightwater Vets", "PROVISIONING", "org_brightwater", 2, false]);
+  assert.equal(p.operation.status, "QUEUED");
+  assert.equal(p.canGoLive, false);
+  const again = await provisioningRepository.provision({name: "Brightwater Again", code: "brightwater", ownerName: "Sneha Iyer", ownerEmail: "x@y.in", ring: "2"}).then(() => null, e => e);
+  assert.equal(again.code, "CONFLICT");
+  assert.ok(api.calls.every(c => !/schemaName/.test(JSON.stringify(c.variables))), "the schema name is the API's to choose");
+});
+
+test("provisioning: retry queues a new build; an Ops person may, a Viewer may not", async () => {
+  useFixtureApi({role: "OPS"});
+  const p = await provisioningRepository.retry(ORG_B);
+  assert.equal(p.operation.status, "QUEUED");
+  assert.equal((await provisioningRepository.retry(ORG_B).then(() => null, e => e)).code, "CONFLICT", "a second retry while one is queued is refused");
+  useFixtureApi({role: "VIEWER"});
+  assert.equal((await provisioningRepository.retry(ORG_B).then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+test("provisioning: inviting the owner answers the temporary password once; going live needs the required gates", async () => {
+  useFixtureApi();
+  assert.deepEqual(await provisioningRepository.inviteOwner(FIXTURE_ORG.id), {organizationId: FIXTURE_ORG.id, email: "owner@lakeside.test", password: "Fx7!tempPass-2026"});
+  assert.equal((await provisioningRepository.inviteOwner(ORG_B).then(() => null, e => e)).code, "CONFLICT", "no owner before the schema is built");
+  const refused = await provisioningRepository.markLive(ORG_B).then(() => null, e => e);
+  assert.equal(refused.code, "CONFLICT");
+  assert.match(refused.message, /Not ready to go live: Schema built; Owner invited; Owner has signed in; First clinic created/);
+});
+
+test("operations: most recent first, 25 at a time, filtered by kind", async () => {
+  const api = useFixtureApi();
+  const first = await provisioningRepository.operations({kind: "MIGRATE"}, null);
+  assert.equal(first.items.length, 25);
+  assert.ok(first.items.every(o => o.kind === "MIGRATE"));
+  assert.deepEqual(api.calls[0].variables, {filter: {kind: "MIGRATE"}, page: {limit: 25}});
+  const second = await provisioningRepository.operations({kind: "MIGRATE"}, first.nextCursor);
+  assert.equal(second.items.length, 6);
+  assert.equal(second.nextCursor, null);
+  await provisioningRepository.operations({kind: ""}, null);
+  assert.deepEqual(api.calls[2].variables, {page: {limit: 25}}, "an empty filter is not sent");
 });

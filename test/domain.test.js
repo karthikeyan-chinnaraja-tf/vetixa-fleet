@@ -8,6 +8,7 @@ import {MODULES, menuFor, itemById, sectionOf} from "../src/shared/ui/shell/navi
 import {toApiFilter, EMPTY_FILTER, teamKpis} from "../src/features/audit/domain/audit.rules.js";
 import {resolvePreferences, PREFERENCES, ROLES, PERMISSIONS, can} from "../src/features/settings/domain/settings.rules.js";
 import {stateChips, filterOrganizations, organizationTotals, actionsFor, replaceRow} from "../src/features/organizations/domain/organizations.rules.js";
+import {formProblems, formReady, schemaNameFor, defaultOrganization, splitGates, buildSummary, provisioningActions, EMPTY_FORM} from "../src/features/provisioning/domain/provisioning.rules.js";
 import {roleAtLeast, canDo, ACTION_ROLE, NEEDS_FRESH_SIGN_IN} from "../src/shared/domain/fleetRoles.js";
 import {reasonProblem, actionProblem, needsFreshSignIn, MIN_REASON} from "../src/shared/domain/actions.js";
 import {orgStatus, operationStatus, approvalStatus, approvalAction, ringLabel} from "../src/shared/domain/tenancy.js";
@@ -110,7 +111,7 @@ test("non-payment: day 30 restricts, nothing is ever read-only, and lateness alo
 });
 
 const DEFERRED = ["dataimport", "health", "incidents", "messages", "support", "adoption", "cost"];
-const WIRED = ["overview", "orgs", "orgdetail", "sync", "jobs", "security", "audit", "refdata", "appreleases", "settings"];
+const WIRED = ["overview", "orgs", "orgdetail", "provision", "sync", "jobs", "security", "audit", "refdata", "appreleases", "settings"];
 const menuIds = (mode, active) => menuFor(mode, active).flatMap(g => g.items.map(it => it.id));
 
 test("the seven deferred screens are not in the menu in either mode, and are still known pages", () => {
@@ -120,7 +121,7 @@ test("the seven deferred screens are not in the menu in either mode, and are sti
   assert.equal(sectionOf(menuFor("api"), "incidents").section, "Monitoring", "a deferred page opened by its address still has a section");
 });
 
-test("exactly the ten wired pages are marked as reading the API", () => {
+test("exactly the wired pages are marked as reading the API", () => {
   assert.deepEqual(MODULES.flatMap(g => g.items).filter(it => it.wired).map(it => it.id).sort(), [...WIRED].sort());
 });
 
@@ -407,4 +408,38 @@ test("organizations: what a person may change depends on the role and the organi
   assert.deepEqual(stateChips([{state: "deleted"}]).map(c => c.id), ["all", "live", "provisioning", "suspended", "deleted"]);
   const page = {source: "api", total: 2, rows: [{id: "a", ring: 0}, {id: "b", ring: 1}]};
   assert.deepEqual(replaceRow(page, {id: "b", ring: 2}).rows, [{id: "a", ring: 0}, {id: "b", ring: 2}]);
+});
+
+test("provisioning: the new organization form checks what the API checks", () => {
+  const good = {name: "Brightwater Vets", code: "brightwater", ownerName: "Sneha Iyer", ownerEmail: "sneha@brightwater.in", ring: "2"};
+  assert.deepEqual(formProblems(good), {});
+  assert.ok(formReady(good));
+  assert.deepEqual(Object.keys(formProblems(EMPTY_FORM)).sort(), ["code", "name", "ownerEmail", "ownerName"]);
+  for (const code of ["ab", "1abc", "Brightwater", "bright-water", "a".repeat(31)]) assert.ok(formProblems({...good, code}).code, code);
+  assert.equal(formProblems({...good, code: "platform"}).code, "That code is reserved.");
+  assert.ok(formProblems({...good, ownerEmail: "sneha@"}).ownerEmail);
+  assert.equal(schemaNameFor("brightwater"), "org_brightwater");
+  assert.equal(schemaNameFor("Bright"), "");
+});
+
+test("provisioning: the page opens on the first organization still being set up", () => {
+  assert.equal(defaultOrganization([{id: "a", status: "LIVE"}, {id: "b", status: "PROVISIONING"}]), "b");
+  assert.equal(defaultOrganization([{id: "a", status: "DELETED"}, {id: "b", status: "LIVE"}]), "b");
+  assert.equal(defaultOrganization([]), "");
+});
+
+test("provisioning: the build in words, and what each role may do to it", () => {
+  const org = {status: "PROVISIONING", schemaReady: false, owner: "o@x.in"};
+  const failed = {organization: org, operation: {status: "FAILED", step: "Applying migration files", filesApplied: 11}, filesTotal: 52, gates: [], canGoLive: false};
+  assert.deepEqual(buildSummary(failed), {tone: "crit", label: "Failed", text: "Applying migration files · 11 of 52 migration files applied"});
+  assert.equal(buildSummary({...failed, operation: null, organization: {...org, schemaReady: true}}).label, "Not built by Fleet");
+  assert.equal(buildSummary({...failed, operation: {status: "QUEUED", filesApplied: 0}}).text, "Waiting for the background runner.");
+  const can = role => action => canDo(role, action);
+  assert.deepEqual(provisioningActions(failed, can("OPS")), {retry: true, invite: false, markLive: false, readOnly: false});
+  assert.deepEqual(provisioningActions(failed, can("VIEWER")), {retry: false, invite: false, markLive: false, readOnly: true});
+  const ready = {organization: {...org, schemaReady: true}, operation: {status: "SUCCEEDED"}, filesTotal: 52, gates: [], canGoLive: true};
+  assert.deepEqual(provisioningActions(ready, can("ENGINEER")), {retry: false, invite: true, markLive: true, readOnly: false});
+  assert.equal(provisioningActions({...ready, organization: {...ready.organization, owner: ""}}, can("OPS")).invite, false, "no owner email, no invite");
+  const gates = splitGates([{required: true, passed: true}, {required: true, passed: false}, {required: false, passed: true}]);
+  assert.deepEqual([gates.required.length, gates.requiredPassed, gates.advice.length, gates.advicePassed], [2, 1, 1, 1]);
 });

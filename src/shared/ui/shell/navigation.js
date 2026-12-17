@@ -12,7 +12,7 @@ export const MODULES = [
     item("overview", "Fleet overview", "grid", "#overview", wired),
     item("orgs", "Organizations", "org", "#organizations", {count: 42, ...wired}),
     item("orgdetail", "Org detail", "building", "#org-harborview", {sub: true, sampleRoute: true, ...wired}),
-    item("provision", "Provisioning", "wand", "#provisioning", {count: 2, accent: "terra"}),
+    item("provision", "Provisioning", "wand", "#provisioning", {count: 2, accent: "terra", ...wired}),
     item("dataimport", "Data import", "upload", "#data-import", {count: 1, accent: "terra", ...deferred}),
   ]},
   {section: "Monitoring", about: "What is happening right now", short: "Monitor", icon: "pulse", items: [
