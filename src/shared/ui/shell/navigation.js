@@ -38,7 +38,7 @@ export const MODULES = [
   {section: "Commercial", about: "Plans, usage and money", short: "Commerce", icon: "coin", items: [
     item("subscriptions", "Subscriptions", "calendar", "#subscriptions", {count: 4, accent: "terra", ...wired}),
     item("plans", "Plans & modules", "box", "#plans"),
-    item("usage", "Usage & quotas", "sliders", "#usage"),
+    item("usage", "Usage & quotas", "sliders", "#usage", wired),
     item("billing", "Billing", "coin", "#billing", {count: 3, accent: "red", ...wired}),
     item("cost", "Cost per org", "tag", "#aws-cost", deferred),
   ]},

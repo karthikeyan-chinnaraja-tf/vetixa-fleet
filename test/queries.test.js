@@ -30,7 +30,7 @@ import {CREATE_FLAG, UPDATE_FLAG, ARCHIVE_FLAG} from "../src/features/flags/infr
 import {ANNOUNCEMENTS_QUERY, CREATE_ANNOUNCEMENT, UPDATE_ANNOUNCEMENT, PUBLISH_ANNOUNCEMENT, WITHDRAW_ANNOUNCEMENT} from "../src/features/announcements/infrastructure/announcements.repository.js";
 import {DATA_REQUESTS_QUERY, CREATE_DATA_REQUEST, UPDATE_DATA_REQUEST} from "../src/features/data-requests/infrastructure/data-requests.repository.js";
 import {SWITCHES_QUERY, SET_SWITCH} from "../src/features/configuration/infrastructure/configuration.repository.js";
-import {BILLING_QUERY, SET_SUBSCRIPTION, CANCEL_SUBSCRIPTION, INVOICES_QUERY, RECORD_INVOICE, MARK_INVOICE_PAID, VOID_INVOICE, CHANGE_INVOICE_DUE_DATE} from "../src/shared/infrastructure/billing.js";
+import {BILLING_QUERY, SET_SUBSCRIPTION, CANCEL_SUBSCRIPTION, INVOICES_QUERY, RECORD_INVOICE, MARK_INVOICE_PAID, VOID_INVOICE, CHANGE_INVOICE_DUE_DATE, USAGE_QUERY, USAGE_OVERVIEW_QUERY} from "../src/shared/infrastructure/billing.js";
 
 const schema = parseSchema(readFileSync(new URL("./fixtures/fleet.schema.gql", import.meta.url), "utf8"));
 const check = document => validateOperation(schema, parseOperation(document));
@@ -46,7 +46,7 @@ const DOCUMENTS = {
   FLEET_SETTINGS_QUERY, SET_SETTING, SET_SETTING_OVERRIDE, SUPPORT_SESSIONS_QUERY, SWITCHES_QUERY, SET_SWITCH,
   ANNOUNCEMENTS_QUERY, CREATE_ANNOUNCEMENT, UPDATE_ANNOUNCEMENT, PUBLISH_ANNOUNCEMENT, WITHDRAW_ANNOUNCEMENT,
   DATA_REQUESTS_QUERY, CREATE_DATA_REQUEST, UPDATE_DATA_REQUEST, SUPPORT_ORGS_QUERY, OPEN_SUPPORT_SESSION, CLOSE_SUPPORT_SESSION, SUPPORT_LOOKUP,
-  BILLING_QUERY, SET_SUBSCRIPTION, CANCEL_SUBSCRIPTION, INVOICES_QUERY, RECORD_INVOICE, MARK_INVOICE_PAID, VOID_INVOICE, CHANGE_INVOICE_DUE_DATE,
+  BILLING_QUERY, SET_SUBSCRIPTION, CANCEL_SUBSCRIPTION, INVOICES_QUERY, RECORD_INVOICE, MARK_INVOICE_PAID, VOID_INVOICE, CHANGE_INVOICE_DUE_DATE, USAGE_QUERY, USAGE_OVERVIEW_QUERY,
 };
 
 for (const [name, document] of Object.entries(DOCUMENTS)) {
@@ -65,7 +65,7 @@ test("the app only uses fields the SDL has, and every root field it calls is lis
     "organization", "organizations", "overview", "provisionOrganization", "provisioning", "publishAnnouncement", "queues",
     "recordInvoice", "referenceData", "requestApproval", "resumeOrganization", "retryProvisioning", "runMigrations", "savePreferences", "securityEvents", "securitySummary",
     "setFlagOverride", "setFleetSwitch", "setOrganizationRing", "setSetting", "setSettingOverride", "setSubscription", "settings", "supportLookup", "supportSessions", "suspendOrganization",
-    "syncFailures", "syncSummary", "team", "updateAnnouncement", "updateDataRequest", "updateFeatureFlag", "voidInvoice", "withdrawAnnouncement",
+    "syncFailures", "syncSummary", "team", "updateAnnouncement", "updateDataRequest", "updateFeatureFlag", "usage", "usageOverview", "voidInvoice", "withdrawAnnouncement",
   ]);
 });
 

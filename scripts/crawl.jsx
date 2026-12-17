@@ -20,7 +20,7 @@ import {FIXTURE_ORG} from "../test/fixtures/fleetFixtures.js";
 
 const SDL = readFileSync("test/fixtures/fleet.schema.gql", "utf8");
 const WIRED = ["overview", "organizations", "provisioning", "releases", "backups", "approvals", "sync", "jobs", "security-events", "audit", "reference-data", "app-releases", "console-settings",
-  "flags", "configuration", "announcements", "data-requests", "subscriptions", "billing"];
+  "flags", "configuration", "announcements", "data-requests", "subscriptions", "billing", "usage"];
 const ORG_ROUTES = orgRouteNames(FIXTURE_ORG.slug);
 // An organization that is still being set up: no clinics, no devices, nothing reported.
 const NEW_ORG_ROUTES = ["org-northgate", "org-northgate-sync"];
@@ -131,6 +131,7 @@ const SHOWS = {
   "data-requests": "DR-0003",
   "subscriptions": "₹1,500.00",
   "billing": "VX/26-27/0042",
+  "usage": "2.5 GB",
   [ORG_ROUTES[0]]: "org_lakeside",
   "org-northgate": "org_north_gate",
   "org-northgate-sync": "No device in this organization has reported yet.",
@@ -152,6 +153,7 @@ const SAMPLE_ONLY = {
   "configuration": ["Consistency checks", "Trial length", "a.menon", "Point-in-time recovery window", "Data imports may run"],
   "announcements": ["Banner · email", "WhatsApp to owners", "Invoice format changes from January", "Ask users to acknowledge"],
   "data-requests": ["DR-0031", "Retention · Maple Vet Group", "Run the next step", "Audio for AI drafts"],
+  "usage": ["Top-ups and overrides", "Near limit", "What happens at the limit", "Harborview", "Export CSV"],
   "billing": ["UPI AutoPay", "Debit failed", "Coming up", "Record and send receipt", "VX/26-27/0412", "Send reminder"],
   "subscriptions": ["Recurring revenue", "Sunrise Animal Clinics", "Past due or worse", "Annual cycle from 02 Jan", "Switch to annual"],
   "audit": ["Arrives in a later phase", "Cedar & Paw", "last 7 days"],
@@ -719,6 +721,17 @@ const CHANGES = [
     await fill(host, "#inv-f-org", "7a2e3d4c-5b6a-4f70-9b8c-0d1e2f3a4b5c");
     must(text(host).includes("No invoice matches these filters."), "does not say nothing matches");
   }],
+  ["usage: any role reads the counts; one organization is counted again on request, and nothing is limited", {role: "VIEWER"}, "usage", async (host, api) => {
+    must(text(host).includes("Quotas and plan limits are future scope"), "does not say quotas are future scope");
+    must(text(host).includes("Nothing sends SMS or WhatsApp yet"), "does not say why SMS and WhatsApp are zero");
+    must(text(host).includes("412"), "the emails sent are not shown");
+    await fill(host, "#usage-org", "8b3f4e5d-6c7b-4081-ac9d-1e2f3a4b5c6d");
+    must(api.calls.some(c => /usage\(organizationId/.test(c.query) && c.variables.organizationId === "8b3f4e5d-6c7b-4081-ac9d-1e2f3a4b5c6d"), "did not count the chosen organization");
+    const before = api.calls.length;
+    await press(host, "Count again");
+    must(api.calls.length > before, "Count again did not ask the API");
+    must(!mutationsSent(api).length && !alerts(host).length, "usage changed something or shows an error");
+  }],
 ];
 
 async function main() {
@@ -757,6 +770,7 @@ async function main() {
     "flags": "There are no flags yet.", "configuration": "None. Every organization uses the fleet value.",
     "announcements": "Nobody has written an announcement yet.", "data-requests": "Nobody has logged a data request yet.",
     "subscriptions": "There are no organizations yet.", "billing": "No invoice has been recorded yet.",
+    "usage": "No organization has a built schema yet, so there is nothing to count.",
   };
   for (const name of WIRED) await run("empty " + name, <App initialRoute={name}/>, shows(EMPTY_SHOWS[name], SAMPLE_ONLY[name]));
   await run("empty app-releases versions", <App initialRoute="app-releases"/>, loaded("No device has reported a version yet."));
@@ -785,7 +799,7 @@ async function main() {
     ["announcements", ["organizations"], "Maintenance on Saturday night"], ["data-requests", ["organizations"], "DR-0003"],
     ["audit", ["supportSessions"], "Clinic audit log"], [`org-${FIXTURE_ORG.slug}-audit`, ["supportSessions"], "Audit log"],
     [`org-${FIXTURE_ORG.slug}-flags`, ["featureFlags"], "Lakeside Veterinary Group"], [`org-${FIXTURE_ORG.slug}-config`, ["settings"], "Lakeside Veterinary Group"],
-    ["billing", ["invoices"], "Open invoices"], ["billing", ["billing"], "VX/26-27/0042"],
+    ["billing", ["invoices"], "Open invoices"], ["billing", ["billing"], "VX/26-27/0042"], ["usage", ["usage"], "2.5 GB"],
   ];
   for (const [name, failOnly, kept] of PARTIAL) {
     api.options.failOnly = failOnly;

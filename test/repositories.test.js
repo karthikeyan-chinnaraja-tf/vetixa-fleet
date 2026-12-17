@@ -29,6 +29,7 @@ import {configurationRepository} from "../src/features/configuration/infrastruct
 import {deviceThresholds} from "../src/shared/domain/deviceState.js";
 import {subscriptionsRepository} from "../src/features/subscriptions/infrastructure/subscriptions.repository.js";
 import {billingRepository} from "../src/features/billing/infrastructure/billing.repository.js";
+import {usageRepository} from "../src/features/usage/infrastructure/usage.repository.js";
 
 test("organizations: one row per organization, with only what the API returns", async () => {
   useFixtureApi();
@@ -1101,4 +1102,26 @@ test("billing: Ops records an invoice once, marks one paid, moves a due date and
   useFixtureApi({role: "VIEWER"});
   assert.equal((await billingRepository.record({...input, number: "UI-TEST-0009"}).then(() => null, e => e)).code, "FORBIDDEN");
   assert.equal((await billingRepository.change("void", restricted, "A Viewer may not void").then(() => null, e => e)).code, "FORBIDDEN");
+});
+
+test("usage: one row per built organization that is not deleted, counted now; one organization alone; nothing to count before its schema is built", async () => {
+  const api = useFixtureApi();
+  const page = await usageRepository.load();
+  assert.equal(page.source, "api");
+  const month = `${new Date().toISOString().slice(0, 7)}-01`;
+  assert.deepEqual(page.rows, [
+    {organizationId: ORG_A, organization: "Lakeside Veterinary Group", activeClinics: 3, seats: 34, storageBytes: 2684354560, monthStart: month, emails: 412, sms: 0, whatsapp: 0, slug: "lakeside"},
+    {organizationId: ORG_C, organization: "Peepal Tree Pet Clinic", activeClinics: 0, seats: 6, storageBytes: 52428800, monthStart: month, emails: 0, sms: 0, whatsapp: 0, slug: "peepaltree"},
+  ]);
+  const one = await usageRepository.organization(ORG_C);
+  assert.deepEqual([one.organization, one.seats], ["Peepal Tree Pet Clinic", 6]);
+  assert.deepEqual(api.calls.at(-1).variables, {organizationId: ORG_C});
+  const unbuilt = await usageRepository.organization("7a2e3d4c-5b6a-4f70-9b8c-0d1e2f3a4b5c").then(() => null, e => e);
+  assert.deepEqual([unbuilt.code, unbuilt.message], ["CONFLICT", "That organization has no data to count yet."]);
+  useFixtureApi({empty: true});
+  assert.deepEqual((await usageRepository.load()).rows, []);
+  useSampleMode();
+  const sample = await usageRepository.load();
+  assert.equal(sample.source, "sample");
+  assert.ok(sample.rows.length > 0 && sample.TOPUPS.length > 0);
 });
